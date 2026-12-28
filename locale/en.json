@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Personal knowledge base",
-    "description": "Self-built, project-scoped knowledge memory for DeepSeek Harness. Routes each session to a SQLite FTS5 vault, injects a small on-demand recall block before each model step, distills archived sessions into reviewable knowledge entries, provides kb_search/kb_add/kb_daily_report, and writes a local daily report with read-only npm update checks. Distillation can send conversation text to a model provider (set distill.mode: rule to keep it local). Vaults, recall, distillation and daily review are editable on this bundle's Plugins settings page."
+    "description": "Self-built, project-scoped knowledge memory for DeepSeek Harness. Routes each session to a SQLite FTS5 vault, injects a small on-demand recall block before each model step, distills archived sessions into reviewable knowledge entries, provides kb_search/kb_add/kb_daily_report, and writes a local daily report with read-only npm update checks. Distillation can send conversation text to a model provider (set distill.mode: rule to keep it local). Vaults, recall, distillation and daily review are editable on this bundle's Plugins settings page; per-workspace vault choices live in Settings → Workspace knowledge bases and the workspace context menu."
   }
 }

@@ -9,6 +9,7 @@
 ## 功能
 
 - **多项目路由**：`vaults` 中配置工作区路径前缀；最长前缀优先，按路径边界匹配（`/work/alpha` 不会误匹配 `/work/alphabet`）。会话首次使用时解析一次并固定在会话级缓存中，同一会话的召回、工具与归档沉淀始终使用同一个库。
+- **工作区级知识库选择**：在 **Settings → 工作区知识库** 为每个工作区直接选择一个库，或在侧边栏工作区右键菜单 → **知识库** 中快速切换；选择立即生效并优先于路径前缀/默认库，支持切回“自动”。
 - **SQLite + FTS5 存储**：每个库一个 `kb.sqlite`，WAL 模式；中文按 CJK bigram 切词，英文按小写词切词，BM25 + 查询覆盖率 + 置信度 + 历史召回次数综合排序。
 - **按需召回注入**：每轮新输入到达时（人类消息或 `schedule`/`goal` 等自动唤醒），在 `agent/pre-step` 中用本轮输入检索；结果写入会话缓存，`systemPrompt.context` 的同步 `text()` 在随后的 `refreshContext()` 中读取并注入一个 `<knowledge-recall>` 参考块。不是全量注入，也不会在检索里 `await`。
 - **归档即沉淀**：监听 `workspace/session-archived`，用会话最后使用的模型（或配置的固定模型）抽取 `fact` / `preference` / `procedure` / `warning`；LLM 不可用或失败时回退到规则抽取。相似条目合并强化，低置信度条目进入待审池。
@@ -100,6 +101,8 @@ daily:
   versionTimeoutMs: 10000
 ```
 
+可选顶层配置 `workspaceRoutesPath`（默认 `~/.dsh/kb/workspace-vaults.json`）指定工作区 → 知识库映射文件的位置；常规使用无需设置，Client 设置面板也不暴露该高级字段。
+
 配置由 Schemastery 在加载时校验；跨字段约束（唯一 id、路径去重、默认库数量等）在 `resolveConfig()` 中检查。修改插件配置后由 DSH Loader 重新加载插件（配置字段不是 volatile；修改会重建插件实例并重新打开存储）。
 
 > `daily.lowConfidence` 默认 0.5，而活跃条目的默认下限是 `distill.minConfidence`（0.65），所以默认配置下“待降权/待审”主要列出长期未召回的待审池条目；若也想让 `confidence` 在 0.65–0.7 附近的活跃条目进入提醒，可把 `daily.lowConfidence` 调到 0.7 以上。
@@ -113,6 +116,22 @@ daily:
 保存后插件会重新加载：正在运行的蒸馏任务被安全中止并回写 `queued`，已排队/可在下次加载续跑的任务会在新实例中继续；页面通过回读新实例确认保存结果，如果保存响应因重载中断，会自动轮询确认。编辑的是普通（非 volatile）插件配置，因此不会热更新当前实例，也不存在“已保存但只在部分服务生效”的状态。
 
 面板通过仅 owner 可调用的 Connection RPC 通道 `/personal-kb`（`read` / `save`）与 Host 通信；它不读取/改写 `cordis.patch.yml` 文本，也不访问令牌或凭据。配置中的路径仍保留 `~` 写法（写回时会把位于用户主目录下的绝对路径折算回 `~/...`）；`distill.provider` 与 `distill.model` 必须同时填写或同时留空，否则保存会被拒绝。
+
+### 工作区知识库选择
+
+DSH `0.4.0-rc.1` 原生的“编辑工作区…”对话框只提供名称与目录，未开放插件字段的 slot，也没有工作区级设置扩展点；本插件通过官方扩展面提供两个等价入口：
+
+1. **Settings → 工作区知识库**：每个工作区一行，显示名称、路径、会话数与知识库下拉框（`自动` 或任一已配置知识库）；修改后立即保存并反馈。
+2. **工作区右键菜单 → 知识库**：子菜单显示当前选择（`✓` 标记），可直接切到某个知识库或 `自动`；保存成功显示 host toast。
+
+映射按稳定的 `workspaceId` 持久化到 `~/.dsh/kb/workspace-vaults.json`（可用顶层配置 `workspaceRoutesPath` 修改），**不触发插件重载**。选择知识库后：
+
+- 该工作区的所有会话（包括已有、冷启动和归档会话）在下次解析时使用所选库；优先于 `vaults[].match` 路径前缀和 `default` 库；
+- 修改/清除选择会立即让该工作区的路由 pin 失效并清空召回缓存，下一轮对话、下一次工具调用或归档即按新选择生效（正在运行的单次蒸馏不受中途改变影响）；
+- 切回“自动”后恢复按 `cwd` 的最长前缀与默认库规则；若所选知识库之后被删除，自动回退到自动规则，不报错；
+- 工作区没有可用 `cwd` 时，只要仍然存在工作区映射，也能按所选库解析。
+
+`workspace-read` / `workspace-save` RPC 端点（同一 `/personal-kb` owner-only 通道）负责读取与保存映射；工作区必须存在于 live registry，且知识库必须仍被配置。当前没有直接向 DSH 原生“编辑工作区…”对话框注入字段的官方机制，因此不要把该选择误当成 DSH workspace 记录的一部分。
 
 ### 路由说明
 
@@ -129,6 +148,7 @@ daily:
 ~/.dsh/kb/daily/YYYY-MM-DD.md    # 每日检查报告（所有库合并）
 ~/.dsh/kb/daily/.last-run.json   # 报告时间戳，供调度补跑使用
 ~/.dsh/kb/pending-archives.json  # 冷会话（暂无 cwd）等待后台路由的归档队列
+~/.dsh/kb/workspace-vaults.json  # 工作区 → 知识库的选择（可选 workspaceRoutesPath 重定向）
 ```
 
 SQLite 表：`knowledge_entries`、`knowledge_fts`、`vault_meta`、`session_states`、`distill_runs`。设计细节与完整 schema 见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
@@ -228,13 +248,15 @@ pnpm run check        # typecheck + 全量测试
 - 召回：预算与转义、pre-step 缓存到同步 context 的当轮注入、`schedule` 等自动输入更新、空 turn 清理、缓存清理；
 - 每日：相似/过时/冲突启发式（含 fact-vs-fact）、Markdown 转义、SemVer 比较、本地版本检测、报告生成与仅检查不安装、调度补跑；
 - 集成：归档补偿、失败恢复、冷会话 pending 文件跨卸载续跑、卸载重启续跑、进行中/排队中重新归档、Host `apply` 的工具/提示/事件注册与真实工具 `execute`。
-- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验、`configEditor` 写入与规范化配置返回。
+- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验、`configEditor` 写入与规范化配置返回；主按钮使用宿主主按钮 token 的 CSS 回归。
+- 工作区知识库：映射文件原子持久化/清除/损坏容错、成员归属（ `sessionIds` 优先、header 回退）、适配器校验、路由覆盖优先于路径/默认库、无 cwd 映射、活动会话重路由与 `invalidateWorkspace`、悬空库回退；Settings 页面加载/保存/清除/空/错/重试、工作区右键菜单子菜单与 toast；`apply` 集成（工具与召回按工作区选择落到对应库）。
 
-最近一次本地全量：**78/78 通过**（Node `24.22.3`，依赖升级到 DSH `0.4.0-rc.1` / Cordis `4.3.0` 后重新运行 `pnpm run check` 与 `pnpm run build`），并用真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0` 做了最小激活冒烟（`inject: ['std:timer']` 后注册 3 个工具与召回 context，真实 `ctx.std.timer.timeout()` 调度下一次检查）。此前在 `0.3.0-rc.4` 的 Desktop Host 上验证过真实工具 `kb_search` / `kb_add` / `kb_daily_report`、日报落盘与 npm 版本检查、插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401）；这些真实运行项在 `0.4.0-rc.1` 下由升级验收在 Desktop 中复核。真实 provider 的 LLM 抽取、真实归档/取消归档流程与设置面板的真实点击/视觉未在用户活动窗口上做破坏性验证。
+最近一次本地全量：**89/89 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。此前在 DSH `0.4.0-rc.1` 的 Desktop Host 上验证过真实工具 `kb_search` / `kb_add` / `kb_daily_report`、日报落盘与 npm 版本检查、插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401），并做过真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0` 最小激活冒烟。真实 provider 的 LLM 抽取、真实归档/取消归档流程与设置界面/工作区选择的真实点击/视觉未在用户活动窗口上做破坏性验证。
 
 ## 已知限制
 
 - 设置面板位于插件详情页内，不是独立的 Settings 一级页面；没有待审条目的独立 approve/reject 操作，仍通过 `kb_search(include_pending)` 或日报查看。未保存草稿只在当前页面内存中；离开而丢弃时，脏状态有 beforeunload 提醒（浏览器刷新/关闭），但 DSH 内切换页面不会拦截。
+- 工作区知识库选择在 **Settings → 工作区知识库** 和工作区右键菜单中提供；DSH `0.4` 原生“编辑工作区…”对话框没有插件字段 slot，本插件未修改 DSH UI，也未把选择写入 DSH workspace 记录（独立映射文件）。
 - 只做关键词/FTS5 召回，不做向量嵌入；中文用 bigram 近似，不能理解完全不同的同义词。
 - 每日报告只生成建议，不提供一键应用合并/降权；需要你自己编辑或通过后续工具扩展。
 - 待审池暂无独立的 approve/reject/delete 工具；`kb_add` 以高置信度写入相似内容可以合并并触发晋升，其余审核需审阅 `kb_search(include_pending)` 结果或日后扩展工具。

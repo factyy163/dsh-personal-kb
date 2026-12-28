@@ -212,19 +212,21 @@ export class KbLifecycle {
         return undefined;
     }
     resolveVaultSync(sessionId, preferredVaultId) {
+        // A workspace selection (or an existing pin derived from it) wins, including
+        // when the session has no cwd available here. This also overrides a stale
+        // queued job's preferred vault after the workspace mapping was changed.
+        const routed = this.router.resolveForSession(sessionId);
+        if (routed !== null) {
+            const store = this.stores.get(routed.id);
+            if (store !== undefined)
+                return { vault: routed, store };
+        }
         if (preferredVaultId !== undefined) {
             const preferredVault = this.router.getVault(preferredVaultId);
             const preferredStore = this.stores.get(preferredVaultId);
             if (preferredVault !== undefined && preferredStore !== undefined) {
                 return { vault: preferredVault, store: preferredStore };
             }
-        }
-        // An existing per-session pin wins even when the cwd is not available here.
-        const pinned = this.router.resolveForSession(sessionId);
-        if (pinned !== null) {
-            const store = this.stores.get(pinned.id);
-            if (store !== undefined)
-                return { vault: pinned, store };
         }
         const header = this.findHeader(sessionId);
         if (header?.cwd === undefined)

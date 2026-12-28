@@ -5,6 +5,8 @@ import { resolveConfig } from './config.js';
 export const SETTINGS_RPC_CHANNEL = '/personal-kb';
 export const SETTINGS_RPC_READ = 'read';
 export const SETTINGS_RPC_SAVE = 'save';
+export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read';
+export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save';
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -133,6 +135,51 @@ export function createSettingsRpcHandler(deps) {
                 }));
                 return { ok: true, value: { saved: true, config: next, meta: hostMeta() } };
             }
+            if (endpoint === SETTINGS_RPC_WORKSPACE_READ) {
+                const adapter = deps.workspaceVaults;
+                if (adapter === undefined) {
+                    return failure('personal-kb/workspace-unavailable', 'Workspace knowledge-base routing is unavailable in this profile.');
+                }
+                return { ok: true, value: adapter.read() };
+            }
+            if (endpoint === SETTINGS_RPC_WORKSPACE_SAVE) {
+                const adapter = deps.workspaceVaults;
+                if (adapter === undefined) {
+                    return failure('personal-kb/workspace-unavailable', 'Workspace knowledge-base routing is unavailable in this profile.');
+                }
+                if (!isRecord(payload)) {
+                    return failure('personal-kb/invalid-workspace-payload', 'Workspace routing payload must be an object');
+                }
+                const workspaceId = payload.workspaceId;
+                if (typeof workspaceId !== 'string' || workspaceId.trim() === '') {
+                    return failure('personal-kb/invalid-workspace-payload', 'workspaceId must be a non-empty string');
+                }
+                const vaultId = payload.vaultId;
+                if (vaultId !== null && typeof vaultId !== 'string') {
+                    return failure('personal-kb/invalid-workspace-payload', 'vaultId must be a string or null');
+                }
+                const id = workspaceId.trim();
+                if (!adapter.hasWorkspace(id)) {
+                    return failure('personal-kb/workspace-not-found', `Workspace not found: ${id}`);
+                }
+                if (vaultId !== null && vaultId.trim() === '') {
+                    return failure('personal-kb/invalid-workspace-vault', 'Vault ID must be a non-empty string or null');
+                }
+                try {
+                    const value = adapter.save(id, vaultId === null ? null : vaultId.trim());
+                    return { ok: true, value };
+                }
+                catch (error) {
+                    if (signal.aborted)
+                        throw error;
+                    const message = errorMessage(error);
+                    deps.logger?.warn?.(`personal-kb: workspace routing save failed for ${id}: ${message}`);
+                    const code = message.includes('Unknown vault')
+                        ? 'personal-kb/invalid-workspace-vault'
+                        : 'personal-kb/workspace-save-failed';
+                    return failure(code, message);
+                }
+            }
             return failure('personal-kb/unknown-method', `Unknown settings method: ${String(endpoint)}`);
         }
         catch (error) {
@@ -140,11 +187,13 @@ export function createSettingsRpcHandler(deps) {
                 throw error;
             const message = errorMessage(error);
             deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`);
-            const code = endpoint === SETTINGS_RPC_SAVE
-                ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('daily.') || message.includes('recall.') || message.includes('vault '))
-                    ? 'personal-kb/invalid-config'
-                    : 'personal-kb/save-failed'
-                : 'personal-kb/read-failed';
+            const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
+                ? `personal-kb/${String(endpoint)}-failed`
+                : endpoint === SETTINGS_RPC_SAVE
+                    ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('daily.') || message.includes('recall.') || message.includes('vault '))
+                        ? 'personal-kb/invalid-config'
+                        : 'personal-kb/save-failed'
+                    : 'personal-kb/read-failed';
             return failure(code, message);
         }
     };
@@ -161,7 +210,7 @@ export function registerSettingsRpc(scope, deps) {
  * WebServer. Profiles without them (CLI, tests) keep running without a settings
  * page transport.
  */
-export function installSettingsRpc(ctx, getConfig, logger) {
+export function installSettingsRpc(ctx, getConfig, logger, options = {}) {
     if (typeof ctx.inject !== 'function')
         return;
     const getEditor = (scope) => {
@@ -174,6 +223,7 @@ export function installSettingsRpc(ctx, getConfig, logger) {
                 getEntry: () => ctx.fiber?.entry,
                 getEditor: () => getEditor(scope),
                 getConfig,
+                workspaceVaults: options.workspaceVaults,
                 logger,
             });
         }

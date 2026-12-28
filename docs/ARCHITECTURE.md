@@ -8,7 +8,8 @@
 
 | 原方案模块 | 实现文件 | 说明 |
 |---|---|---|
-| `kb-router.ts` | `src/kb-router.ts` | 最长前缀路由 + 会话级 pin |
+| `kb-router.ts` | `src/kb-router.ts` | 工作区覆盖 + 最长前缀路由 + 会话级 pin |
+| `kb-workspace-routes.ts` | `src/kb-workspace-routes.ts` | 工作区 → 知识库映射文件、成员归属、RPC 适配器 |
 | `kb-store.ts` | `src/kb-store.ts` | `node:sqlite` + FTS5 + 事务、搜索、合并、状态表 |
 | `kb-distill.ts` | `src/kb-distill.ts` | LLM 结构化抽取、规则回退、JSON 校验、去重应用 |
 | `kb-recall.ts` | `src/kb-recall.ts` | pre-step 检索缓存 + 同步 context 注入 |
@@ -16,9 +17,9 @@
 | `kb-lifecycle.ts` | `src/kb-lifecycle.ts` | 归档 → 沉淀 → 保持隐藏/失败恢复的状态机 |
 | `tools.ts` | `src/tools.ts` | `kb_search` / `kb_add` / `kb_daily_report` |
 | `config.ts` | `src/config.ts` | Schemastery 配置 schema + 跨字段解析 |
-| `kb-settings.ts` | `src/kb-settings.ts` | Client 设置面板的 owner-only Connection RPC、跨字段校验、configEditor 写入 |
+| `kb-settings.ts` | `src/kb-settings.ts` | Client 设置面板与工作区选择的 owner-only Connection RPC、跨字段校验、configEditor 写入 |
 | `index.ts` | `src/index.ts` | Host 入口、依赖注入、lifecycle 注册 |
-| `client/index.tsx` | `dist/client.js`（经 `scripts/build-client.mjs`） | Client 设置面板 React 组件与 `plugins.bundle.config` 注册 |
+| `client/index.tsx` | `dist/client.js`（经 `scripts/build-client.mjs`） | Client 设置面板、工作区知识库设置页与工作区右键菜单 |
 
 对最初设计中 API 假设的修正（均以运行中源码/类型核对为准）：
 
@@ -64,8 +65,17 @@
 - 配置解析阶段（`resolveConfig`）把 `~` 展开、`path.resolve`，校验 id 正则、路径唯一、默认库至多一个、区间与布尔字段。
 - 构造时把每个 `match` 前缀归一化（Windows 小写、去尾部多余分隔符），保存 `(vault, prefix, length)`。
 - `resolve(cwd)`：对每个前缀执行 `containsPath(candidate, prefix)`，即 `candidate === prefix` 或在边界 `prefix + sep` 内；取 `prefix.length` 最长者；未命中返回 `defaultVault`；`cwd` 为空/空白直接返回 `null`，不猜默认库。
-- 会话 pin：`resolveForSession(sessionId, cwd)` 先查 `sessionRoutes`，有 pin 且对应 vault 仍存在则直接返回；否则解析并写入 `{sessionId, vaultId, cwd, resolvedAt}`。这保证同一会话后续检索/工具/归档不会读到另一个项目的库。
+- **工作区覆盖优先**：`resolveForSession(sessionId, cwd)` 先由 `workspaceOf(sessionId)` 找到工作区，再由 `getWorkspaceVault(workspaceId)` 取该工作区的选择；若指向的 vault 仍存在，则写入/更新 pin（同时记录 `routeWorkspaces`）并直接返回，即使 `cwd` 缺失也生效。工作区选择的优先级高于路径前缀、默认库和已有 pin。
+- 会话 pin：无工作区覆盖时，先查 `sessionRoutes`，有 pin 且对应 vault 仍存在则直接返回；否则按 `cwd` 解析并写入 `{sessionId, vaultId, cwd, resolvedAt}`。工作区覆盖变化时 `invalidateWorkspace(workspaceId)` 清除该工作区的 pin，使下一次解析按新选择或自动规则重新路由。这保证同一会话后续检索/工具/归档不会读到另一个项目的库，同时允许用户切换工作区知识库后及时生效。
 - `session/disposed` 或显式 `forgetSession` 删除 pin；归档回调优先复用 pin，找不到再查 live `ctx.sessions` 或 `workspaceRegistry.getSessionHeaders()` 的 `cwd` 解析。
+
+### 3.1 工作区级知识库覆盖
+
+- `workspaceRoutesPath`（默认 `~/.dsh/kb/workspace-vaults.json`）是独立 JSON：`{ version: 1, workspaces: { [workspaceId]: vaultId } }`。`WorkspaceVaultStore` 载入时容错损坏文件、忽略未知 vault 的悬空映射；`list()/get()` 只暴露仍被配置的 vault。`set()` 校验非空 workspace/vault、原子写盘，失败回滚内存；清除一条映射用 `null`。
+- `workspaceIdOfSession(registry, sessionId)` 扫描 `workspaceRegistry.list()`：优先匹配 `workspace.sessionIds`，再回退 `workspace.getSessionHeaders()`；`workspaceExists()` 用于 RPC 保存前确认 live 工作区仍存在。会话与知识库的映射不依赖 cwd，因此无 cwd 的冷会话/归档会话只要仍属于工作区也能按所选库处理。
+- `createWorkspaceVaultAdapter` 组合 store 与 live registry，供 RPC 的 `workspace-read` / `workspace-save` 使用；保存成功后 `onChanged(workspaceId)` 调用 `router.invalidateWorkspace(workspaceId)` 并 `recall.clear()`，下一次 `agent/pre-step`/工具调用/归档即使用新选择。正在运行的单次蒸馏保持其开始时已解析的库。
+- 选择被删除的 vault、或映射文件中的 vault 已不在配置中：`KbRouter` 跳过该映射并回退到路径前缀/默认库；工作区选择只影响所属会话的归属库，不修改 DSH workspace 记录或工作区目录。
+- `resolveVaultSync`（lifecycle）先调用 `router.resolveForSession(sessionId)`（应用映射/pin），再回退队列项的 `preferredVaultId`、最后才查 header cwd；这样工作区选择变化能覆盖旧排队任务的 preferred 路由，且无 cwd 的映射会话可直接归档。
 
 ## 4. 持久化与检索（`KbStore`）
 
@@ -335,8 +345,11 @@ agent loop per proposed step:
 ### 10.1 发现与外壳
 
 - Client 入口由 `client/index.tsx` 经 TypeScript `transpileModule` 转成 CommonJS，再由 `scripts/build-client.mjs` 包进 `window.__ModuleLoader__.load({ id: 'dsh-personal-kb', factory(require) { ... } })`，输出到 `dist/client.js`（`package.json` 的 `./client` 导出与 `dsh.client` 声明）。React 来自浏览器共享 module table（`require('react')`），不导入任何 Harness Client 包，也没有独立 CSS 文件；组件内联 `<style>`，只引用已验证的 `--dsw-*` 主题 token，卸载时随组件移除。
-- `apply(ctx)` 注册 Client locale namespace `personalKb`（en/zh 两份字典由同一张 copy 表生成，字段标签键覆盖所有字段）和 `plugins.bundle.config` slot：`key='dsh-personal-kb'`、`locale='personalKb'`。`dsh.client.inject` 只用于启动顺序，声明 connection、locale、plugin-manager 三个包；组件自身不依赖 configForms 或 Harness 私有客户端服务，只在 slot 注入面拿到一个 `call(endpoint, payload, signal)` 函数。0.4.0-rc.1 的 `plugins.bundle.config` 仍以 bundle 包名为 key，owner 侧改为传 `{ view, form }`；本插件不使用 `form`，继续通过自身的 slot `inject` 面拿到 `call`（由 `ctx.connection.rpc.call` 转发到 `/personal-kb`）。
-- 面板出现在 Plugins → Installed plugins → 个人知识库的 bundle 详情页中（描述与组件行之间），页面自带头部/图标/名称；面板只渲染自己的设置区。四张卡片：知识库 vaults（列表编辑/增删/默认库互斥）、按需召回、归档沉淀、每日检查；顶部和底部均有保存/放弃按钮与状态提示，另提供“重新读取”。
+- `apply(ctx)` 注册 Client locale namespace `personalKb`（en/zh 两份字典由同一张 copy 表生成，字段标签键覆盖所有字段）和 `plugins.bundle.config` slot：`key='dsh-personal-kb'`、`locale='personalKb'`。同时注册 `settings.section` / `settings.section.icon`（id `personal-kb-workspaces`、order `45`）、`contextMenu.icon`（key `personal-kb`），并通过 `ctx.contextMenus.register({ target: 'workspace', order: 150 })` 注册工作区右键菜单贡献。Client 入口 `inject` 为 `['slots','locale','connection','contextMenus']`；`dsh.client.inject` 只用于启动顺序，声明 connection、locale、context-menu、plugin-manager、settings、workspace。组件自身不依赖 configForms 或 Harness 私有客户端服务，只在 slot 注入面拿到一个 `call(endpoint, payload, signal)` 函数（由 `ctx.connection.rpc.call` 转发到 `/personal-kb`）。0.4.0-rc.1 的 `plugins.bundle.config` 仍以 bundle 包名为 key，owner 侧改为传 `{ view, form }`；本插件不使用 `form`。
+- 面板出现在 Plugins → Installed plugins → 个人知识库的 bundle 详情页中（描述与组件行之间），页面自带头部/图标/名称；面板只渲染自己的设置区。四张卡片：知识库 vaults（列表编辑/增删/默认库互斥）、按需召回、归档沉淀、每日检查；顶部和底部均有保存/放弃按钮与状态提示，另提供“重新读取”。主按钮使用宿主 `--dsw-alias-button-primary-fill/hover` 与 `--dsw-alias-label-primary-foreground`，避免浅色主题下出现黑色反色按钮。
+- **工作区知识库设置页**：`Settings → 工作区知识库`（id `personal-kb-workspaces`）列出 live `useWorkspaces` snapshot 的每个工作区（名称、路径、会话数）与一个知识库选择器（`自动` 或配置的 vault）；变更立即调用 `workspace-save` 并显示行内成功/失败反馈；页面支持刷新、空 vault 提示、无工作区提示、加载失败重试（读取超时同设置面板）。该页面只使用官方 `settings.section` / `settings.section.icon` 扩展点。
+- **工作区右键菜单**：`contextMenus` 贡献在工作区菜单中显示 `知识库（当前：…）` 子菜单；打开时通过 `workspace-read` 取最新 vault/映射，子项以 `✓` 标出当前选择，另有 `自动（按路径前缀 + 默认库）`；选择后 `workspace-save` 保存，成功通过 `contextMenus.notify` 显示 host toast，失败使用 `failureLabel`。RPC 不可用时降级为一条禁用提示项。
+- DSH `0.4.0-rc.1` 原生“编辑工作区…”对话框只提供名称/目录，未声明可插入字段的 slot；本插件不改 DSH UI、不写 DOM、不修改 workspace 记录，而是用上述两个官方扩展面提供等价的工作区级设置。
 
 ### 10.2 Host RPC（`/personal-kb`）
 
@@ -344,6 +357,7 @@ agent loop per proposed step:
 - 连接层路由本身为 `auth: 'required'`；handler 还显式要求 `peer.principal.kind === 'owner'`。非 owner 返回 `{ ok:false, error:{ code:'personal-kb/forbidden', ... } }`；未知 endpoint 返回 `personal-kb/unknown-method`，不做任意方法分派。
 - `read`：返回 `effectiveConfig` 的**可编辑形式**（主目录下的绝对路径折算回 `~`，匹配前缀同样处理；`watchPackages` 等为副本）、`savable`（同时找到 configEditor 与 Loader entry 才为 true）及 `meta`（Home、cwd、路径分隔符、是否大小写不敏感），后者供 Client 在回读比对时对 `~`、相对路径、Windows 分隔符与大小写做同一规范化。entry 优先取 `ctx.fiber.entry`；若未暴露，再用 `configEditor.entries()` 按包名 `dsh-personal-kb` 唯一匹配作兜底。
 - `save`：payload 必须为 `{ config: { vaults, recall, distill, daily } }`；先经 `validateSettingsPayload` → `resolveConfig()` 做与启动一致的跨字段校验（vault id/路径唯一、默认库数量、数值范围等），再检查 `provider/model` 成对（都填或都空）。通过后调用 `configEditor.edit(entry, current => ({ ...current, ...四个 section }))`，由官方 ConfigEditor 做完整 schema 校验、加锁、写 profile patch 并重载；**插件不读取、过滤或重写 profile 的 cordis.patch.yml**，也不保存到 home patch 或命令行覆盖层之外的非法层。成功时返回 `{ saved: true, config: 规范化后的可编辑配置, meta }`；若目标层被更高层覆盖、entry 变化或重载失败，异常被映射为错误结果（`invalid-config` / `save-failed`）返回 Client。
+- `workspace-read`：返回 `{ vaults: [{id,path,default}], assignments: Record<workspaceId, vaultId> }`；只包含仍配置的 vault 映射。`workspace-save`：payload 必须为 `{ workspaceId, vaultId }`（`vaultId: null` 表示切回自动）；校验非空字符串、live workspace 存在、vault 属于当前配置后，经适配器原子写入映射文件并触发 `onChanged`（路由 pin 失效 + 召回缓存清空），返回同样的快照。未知 workspace 映射为 `personal-kb/workspace-not-found`，未知 vault 为 `personal-kb/invalid-workspace-vault`，格式错误为 `personal-kb/invalid-workspace-payload`；未提供适配器时为 `personal-kb/workspace-unavailable`。这些端点与其他设置共用 owner-only `/personal-kb` 通道。
 - 配置字段均为普通字段（非 volatile），所以保存后 Loader 重建插件实例：正在运行的蒸馏被中止并回写 `queued`，pending 任务/冷会话 pending 文件在下一实例 `resumePending()` 继续（见 §5）；不会出现只生效一半的 live 状态。也因为重启，保存响应可能因通道撤销而丢失：Client 会轮询 `read`，用 `meta` 规范化后比较（trim、watchPackages 去重、`~`/相对路径与分隔符/大小写），直到取回与提交等价的配置才显示成功并采用 Host 的规范化值；若始终不一致则提示“未确认”并让用户用“重新读取”检查。`save` 显式成功而连接被重建立即返回时，Client 以返回的规范化配置更新基线/草稿并显示成功。
 - Client 侧镜像校验（数字范围/整数、vault id 格式与重复、数据目录非空/重复、默认库数量、reportDir 非空、provider/model 成对）只用于在保存前给出即时反馈并禁用保存；Host 的 `resolveConfig` 仍是最终权威。
 - UI 状态：加载中/加载失败+重试/读取超时（15s，可被新请求或卸载取消，只有超时进入错误状态）；无未保存更改/有未保存更改/保存中/已保存/保存失败/保存结果未确认；无法保存（缺 configEditor）时显示只读提示并禁用输入。任何编辑都会清除旧的已保存/错误消息；脏草稿点击“重新读取”先显示页面内确认条；有脏草稿时注册 `beforeunload` 提醒。校验错误显示在表单上方，并在数字/超长字段旁内联显示、设置 `aria-invalid` 与 `aria-describedby`；所有 hint 通过 id 关联，移除 vault 按钮带具体库名/序号，底部状态视觉复本对辅助技术隐藏，仅头部状态是 live region。auto/llm 模式下蒸馏卡片显示独立的隐私警示块。保存成功/规范化回读确认/超时/重新读取确认/可访问性/错误重试均有 `test/client.test.mjs` 覆盖。
@@ -360,9 +374,9 @@ agent loop per proposed step:
 
 - 测试命令：`pnpm test`（`node --test` 自动发现 `test/*.test.mjs`）；`pnpm run build` 为 `tsc -p tsconfig.json && node scripts/build-client.mjs`；`pnpm run typecheck` 同时检查 Host 与 Client TSX。
 - 已在本地完成 SQLite/FTS5、规则与 LLM（mock stream）、pre-step→context、每日启发式/版本检查/报告、调度、生命周期、Host apply 集成测试。
-- `dsh-personal-kb@0.1.1` 已适配 DSH `0.4.0-rc.1`：按 0.4.0 升级指南迁移 timer 服务键（`inject` 的 `timer` → `std:timer`，旧属性读取改为 `ctx.std.timer`，测试夹具与调度注释同步）；其余 0.4.0 破坏面经逐项核对未触及本插件——未使用被移除的 `Workspace.path` / `Workspace.status()`，未监听 `workspace/session-stop`（改为 `{ sessionIds }`），`ctx.on`/`ctx.once` 未用布尔第三参数，未使用 `remote.*` / `connection.authentication` / `uiSession.*` 关联服务键（`:` 迁移），未调用 `ctx.agentLoop.create()`，未做 `@deepseek-ai/dsh-llm` 模块扩充声明。Host 侧 `workspaceRegistry.list()` / `getSessionHeaders()` / `archivedSessionIds` / `unarchiveSession()`、`workspace/session-archived` 与 `workspace/session-unarchiving`、`sessionQuery.readSession()`、`sessions` 服务、`agent/pre-step`、`session/disposed`、`systemPrompt.context()`、`tools.register()`、`configEditor.edit()`、`connection.rpc.handle()` 及 `agent-loop` 的 assemble → pre-step → refreshContext 顺序均对照 0.4.0-rc.1 官方类型/源码核对；Client 侧 `plugins.bundle.config`（仍以包名为 key）、slot `inject` 面、`locale.register/bind`、`connection.rpc.call` 与 `__ModuleLoader__.load` 同样保持兼容。
-- 在 `0.4.0-rc.1` 依赖集下（Node `24.22.3`，Cordis `4.3.0`，`cordis-plugin-timer` `1.4.0`，Schemastery `3.21.0`）重新运行 `pnpm install`、`pnpm run check`（Host+Client typecheck 与全部测试）与 `pnpm run build`：全量 78 项测试通过，`dist/` 已重建。另以最小 Cordis 应用（真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0`，其余 Host 服务用 stub，临时目录）验证：未加载 timer 插件时本插件保持等待；加载 timer 后经 `inject: ['std:timer']` 激活，注册 3 个工具与 `personal-kb:recall` context，并通过真实 `ctx.std.timer.timeout()` 调度下一次 04:00 检查；卸载 fiber 正常清理。
+- `dsh-personal-kb@0.1.2` 适配 DSH `0.4.0-rc.1`：按 0.4.0 升级指南迁移 timer 服务键（`inject` 的 `timer` → `std:timer`，旧属性读取改为 `ctx.std.timer`，测试夹具与调度注释同步）；其余 0.4.0 破坏面经逐项核对未触及本插件——未使用被移除的 `Workspace.path` / `Workspace.status()`，未监听 `workspace/session-stop`（改为 `{ sessionIds }`），`ctx.on`/`ctx.once` 未用布尔第三参数，未使用 `remote.*` / `connection.authentication` / `uiSession.*` 关联服务键（`:` 迁移），未调用 `ctx.agentLoop.create()`，未做 `@deepseek-ai/dsh-llm` 模块扩充声明。Host 侧 `workspaceRegistry.list()` / `sessionIds` / `getSessionHeaders()` / `archivedSessionIds` / `unarchiveSession()`、`workspace/session-archived` 与 `workspace/session-unarchiving`、`sessionQuery.readSession()`、`sessions` 服务、`agent/pre-step`、`session/disposed`、`systemPrompt.context()`、`tools.register()`、`configEditor.edit()`、`connection.rpc.handle()` 及 `agent-loop` 的 assemble → pre-step → refreshContext 顺序均对照 0.4.0-rc.1 官方类型/源码核对；Client 侧 `plugins.bundle.config`（仍以包名为 key）、`settings.section` / `settings.section.icon`、`contextMenus`（workspace target）、`contextMenu.icon`、slot `inject` 面、`locale.register/bind`、`connection.rpc.call` 与 `__ModuleLoader__.load` 同样保持兼容。
+- 在 `0.4.0-rc.1` 依赖集下（Node `24.22.3`，Cordis `4.3.0`，`cordis-plugin-timer` `1.4.0`，Schemastery `3.21.0`）重新运行 `pnpm install`、`pnpm run check`（Host+Client typecheck 与全部测试）与 `pnpm run build`：全量 89 项测试通过，`dist/` 已重建。另以最小 Cordis 应用（真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0`，其余 Host 服务用 stub，临时目录）验证：未加载 timer 插件时本插件保持等待；加载 timer 后经 `inject: ['std:timer']` 激活，注册 3 个工具与 `personal-kb:recall` context，并通过真实 `ctx.std.timer.timeout()` 调度下一次 04:00 检查；卸载 fiber 正常清理。
 - 此前在运行中的 Desktop Host（`0.3.0-rc.4`）验证过：bundle 安装/重载、配置 schema 投影、`kb_search`/`kb_add`/`kb_daily_report` 真实工具调用、日报落盘、npm 版本检查及本地安装版本发现（5 个包有更新的报告已实际生成）；Client 重载后实时 `Slots.listSubTree` 显示 `plugins.bundle.config` slot 中 `dsh-personal-kb` occupant `active=true`；未认证探测 `/personal-kb/read` 返回 401（与缺失路由 405 区分），证明 RPC 通道已挂载且要求认证。上述真实运行项在 `0.4.0-rc.1` 下由本次升级的 Desktop 验收统一复核。
-- 自动化测试覆盖新增设置面板：`test/settings-rpc.test.mjs` 6 项（owner 校验、读取、跨字段拒绝、configEditor 写入、不可用/失败、注册接线）与 `test/client.test.mjs` 10 项（模块注册、slot 注入、加载/校验/保存后再编辑、响应丢失回读、Host 规范化回读、读取超时重试、脏草稿重新读取确认、可访问性与隐私警示、错误重试）；全量 78 项通过。
+- 自动化测试覆盖：`test/workspace-routes.test.mjs` 5 项（映射持久化/清除/损坏容错、成员归属、适配器校验、路由覆盖/无 cwd/失效/悬空回退）、`test/settings-rpc.test.mjs` 7 项（含 workspace-read/save 校验与持久化）、`test/client.test.mjs` 14 项（含工作区设置页保存/清除/空/错/重试、右键菜单子菜单与 toast、主按钮 token CSS）、`test/plugin.test.mjs` 7 项（含 apply 集成的工作区选择覆盖工具与召回路由）；全量 89 项通过。
 - 尚未在用户活动窗口/真实浏览器中自动验证：`0.4.0-rc.1` Desktop Host 下的插件实际加载、设置页视觉渲染与真实鼠标点击保存、真实 provider 的 LLM 流式抽取（只用 mock/fake stream 与真实事件形状验证；实际调用涉及真实 token 与数据外发）、真实归档/取消归档（生命周期用真实事件契约与 fake registry 验证）；图标视觉（元数据文件已提供）。
 - 首版不做向量嵌入、不做跨库检索、不自动应用报告建议、不提供待审条目 approve/reject 工具、不删除会话。

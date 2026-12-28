@@ -42,6 +42,7 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.inject = void 0;
 exports.ConfigPanel = ConfigPanel;
+exports.WorkspaceKbSection = WorkspaceKbSection;
 exports.apply = apply;
 const React = __importStar(require("react"));
 /** Browser settings page for dsh-personal-kb, rendered on the bundle's Plugins page. */
@@ -160,6 +161,31 @@ const COPY = [
     ['daily.watchPackages', 'Watched packages', '检查的包'],
     ['daily.watchPackages.hint', 'One npm package name per line.', '每行一个 npm 包名。'],
     ['daily.versionTimeoutMs', 'Version check timeout, ms (1000–60000)', '版本查询超时，毫秒（1000–60000）'],
+    ['settings.workspaceHint', 'Per-workspace vault: right-click a workspace → Knowledge base, or open Settings → Workspace knowledge bases.', '工作区专属知识库：右键工作区 → 知识库，或在 Settings → 工作区知识库 中设置。'],
+    ['workspace.nav', 'Workspace knowledge bases', '工作区知识库'],
+    ['workspace.title', 'Workspace knowledge bases', '工作区知识库'],
+    ['workspace.subtitle', 'Choose which vault each workspace lands in. The selection applies to every session in that workspace, including existing and archived sessions, and takes effect from the next turn, tool call, or archive without reloading the plugin.', '为每个工作区选择落到的知识库。选择对该工作区的全部会话生效（含已有会话与归档会话），从下一轮对话、下一次工具调用或归档起生效，无需重载插件。'],
+    ['workspace.autoNote', 'Without a workspace selection, the path-prefix rules and default vault from plugin settings apply. New workspaces start on Automatic.', '未选择时，使用插件设置中的路径前缀规则与默认库。新工作区默认使用“自动”。'],
+    ['workspace.auto', 'Automatic (path prefixes + default vault)', '自动（按路径前缀 + 默认库）'],
+    ['workspace.autoShort', 'Automatic', '自动'],
+    ['workspace.fieldLabel', 'Knowledge base', '知识库'],
+    ['workspace.selectLabel', 'Knowledge base for {workspace}', '{workspace} 使用的知识库'],
+    ['workspace.sessions', '{count} sessions', '{count} 个会话'],
+    ['workspace.loading', 'Loading workspace routing…', '正在读取工作区知识库设置…'],
+    ['workspace.loadFailed', 'Could not read workspace routing: {message}', '无法读取工作区知识库设置：{message}'],
+    ['workspace.saveFailed', 'Could not save: {message}', '保存失败：{message}'],
+    ['workspace.saveFailedShort', 'Could not save workspace knowledge base', '无法保存工作区知识库设置'],
+    ['workspace.saved', 'Saved: {workspace} → {vault}', '已保存：{workspace} → {vault}'],
+    ['workspace.savedAuto', 'Saved: {workspace} uses automatic routing', '已保存：{workspace} 使用自动路由'],
+    ['workspace.saving', 'Saving…', '保存中…'],
+    ['workspace.refresh', 'Refresh', '刷新'],
+    ['workspace.retry', 'Retry', '重试'],
+    ['workspace.noWorkspaces', 'No workspaces yet. Create a workspace in the sidebar first.', '还没有工作区。请先在侧边栏创建工作区。'],
+    ['workspace.noVaults', 'No vaults are configured. Add a vault in Plugins → Personal knowledge base first.', '尚未配置知识库。请先在 Plugins → 个人知识库 中添加知识库。'],
+    ['workspace.menu', 'Knowledge base', '知识库'],
+    ['workspace.menuLabel', 'Knowledge base ({current})', '知识库（当前：{current}）'],
+    ['workspace.menuAuto', 'Automatic (path prefixes + default)', '自动（按路径前缀 + 默认库）'],
+    ['workspace.menuReadFailed', 'Knowledge bases are unavailable', '知识库暂时不可用'],
 ];
 const EN = Object.fromEntries(COPY.map(([key, en]) => [key, en]));
 const ZH = Object.fromEntries(COPY.map(([key, , zh]) => [key, zh]));
@@ -224,9 +250,9 @@ const CSS = `
 .pkb-btn { appearance: none; border: 0.5px solid var(--dsw-alias-border-l4); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); min-height: 32px; padding: 5px 13px; font-size: 13px; line-height: 1.5; cursor: pointer; white-space: nowrap; transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease; }
 .pkb-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .pkb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.pkb-btn:focus-visible, .pkb-link:focus-visible, .pkb-switch:focus-visible, .pkb-input:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: 1px; }
-.pkb-primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-layer-3); border-color: transparent; }
-.pkb-primary:hover:not(:disabled) { background: var(--dsw-alias-label-primary); opacity: 0.9; }
+.pkb-btn:focus-visible, .pkb-link:focus-visible, .pkb-switch:focus-visible, .pkb-input:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-link)); outline-offset: 2px; }
+.pkb-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.pkb-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); opacity: 1; }
 .pkb-link { appearance: none; border: 0; background: none; padding: 4px 0; min-height: 28px; display: inline-flex; align-items: center; color: var(--dsw-alias-link); cursor: pointer; font-size: 12px; line-height: 1.5; }
 .pkb-link:hover:not(:disabled) { text-decoration: underline; }
 .pkb-link:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -268,10 +294,24 @@ textarea.pkb-input { resize: vertical; min-height: 68px; line-height: 1.6; }
 .pkb-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 2px; }
 .pkb-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pkb-loading { margin: 0; padding: 18px 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.pkb-workspace-list { display: flex; flex-direction: column; border: 0.5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); overflow: hidden; }
+.pkb-workspace-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 300px); gap: 12px 20px; align-items: center; padding: 12px 14px; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.pkb-workspace-row:first-child { border-top: 0; }
+.pkb-workspace-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pkb-workspace-name { font-size: 13px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.pkb-workspace-path { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-workspace-meta { font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-tertiary); }
+.pkb-workspace-control { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.pkb-workspace-control .pkb-label { font-size: 12px; }
+.pkb-row-status { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+.pkb-row-status.is-success { color: var(--dsw-alias-state-success-primary); }
+.pkb-row-status.is-error { color: var(--dsw-alias-state-error-primary); }
+.pkb-row-status.is-info { color: var(--dsw-alias-label-secondary); }
 @media (max-width: 560px) {
   .pkb-card { padding: 12px; }
   .pkb-actions { width: 100%; justify-content: flex-start; }
   .pkb-status { max-width: 100%; flex-basis: 100%; }
+  .pkb-workspace-row { grid-template-columns: 1fr; align-items: stretch; }
 }
 @media (pointer: coarse) {
   .pkb-input, .pkb-btn { font-size: 16px; }
@@ -862,6 +902,7 @@ function ConfigPanel(props) {
                     React.createElement("h4", { id: `${uid}-vaults` }, t('vault.title')),
                     React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "add-vault", disabled: disabled, onClick: addVault }, t('action.addVault'))),
                 React.createElement("p", { className: "pkb-hint" }, t('vault.hint')),
+                React.createElement("p", { className: "pkb-hint", "data-pkb-workspace-hint": "" }, t('settings.workspaceHint')),
                 draft.vaults.length === 0 ? React.createElement("p", { className: "pkb-empty" }, t('vault.empty')) : null,
                 draft.vaults.map((vault, index) => (React.createElement("div", { className: "pkb-vault", key: index, "data-pkb-vault": index },
                     React.createElement("div", { className: "pkb-vault-head" },
@@ -883,6 +924,246 @@ function ConfigPanel(props) {
                 React.createElement("div", { className: "pkb-grid" }, SECTION_FIELDS[section].map(field => renderField(section, field, draft[section]?.[field.key], t, (key, value) => updateField(section, key, value), disabled)))))),
             footerActions)) : null));
 }
+function BookIcon(props) {
+    const size = typeof props?.size === 'number' ? props.size : 16;
+    return (React.createElement("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true", style: { display: 'block', flex: 'none' } },
+        React.createElement("path", { d: "M4.5 5.2c2.7-.8 5.4-.4 7.5 1.1 2.1-1.5 4.8-1.9 7.5-1.1v12.6c-2.7-.8-5.4-.4-7.5 1.1-2.1-1.5-4.8-1.9-7.5-1.1V5.2Z", stroke: "currentColor", strokeWidth: "1.6", strokeLinejoin: "round" }),
+        React.createElement("path", { d: "M12 6.3v12.6M7.4 8.7c1.1-.1 2.2.1 3.2.5M7.4 11.5c1.1-.1 2.2.1 3.2.5M13.4 9.2c1-.4 2.1-.6 3.2-.5M13.4 12c1-.4 2.1-.6 3.2-.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", opacity: "0.72" })));
+}
+/**
+ * Settings section listing every workspace with its vault override selector.
+ * Saves immediately on change; the Host invalidates cached routes and recall
+ * snapshots so the selected vault takes effect from the next turn.
+ */
+function WorkspaceKbSection(props) {
+    const t = props.t;
+    const callRef = React.useRef(props.call);
+    callRef.current = props.call;
+    const tRef = React.useRef(t);
+    tRef.current = t;
+    const mountedRef = React.useRef(true);
+    const abortRef = React.useRef(null);
+    const useWorkspaces = typeof props.useWorkspaces === 'function'
+        ? props.useWorkspaces
+        : (selector) => selector({ items: [] });
+    const workspaces = useWorkspaces((snapshot) => snapshot?.items ?? []);
+    const [phase, setPhase] = React.useState('loading');
+    const [loadError, setLoadError] = React.useState('');
+    const [vaults, setVaults] = React.useState([]);
+    const [assignments, setAssignments] = React.useState({});
+    const [savingId, setSavingId] = React.useState(null);
+    const [rowMessages, setRowMessages] = React.useState({});
+    const load = React.useCallback(async () => {
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, 15000);
+        setPhase('loading');
+        setLoadError('');
+        setRowMessages({});
+        try {
+            const call = callRef.current;
+            if (typeof call !== 'function')
+                throw new Error(tRef.current('state.unavailable'));
+            const result = await call('workspace-read', null, controller.signal);
+            if (!mountedRef.current || controller !== abortRef.current)
+                return;
+            if (timedOut || controller.signal.aborted) {
+                setLoadError(tRef.current('state.loadTimeout'));
+                setPhase('error');
+                return;
+            }
+            if (!result || result.ok !== true) {
+                setLoadError(cleanErrorMessage(result?.error?.message) || tRef.current('error.unknown'));
+                setPhase('error');
+                return;
+            }
+            setVaults(Array.isArray(result.value?.vaults) ? result.value.vaults : []);
+            setAssignments(result.value?.assignments !== null && typeof result.value?.assignments === 'object' && !Array.isArray(result.value.assignments)
+                ? { ...result.value.assignments }
+                : {});
+            setPhase('ready');
+        }
+        catch (error) {
+            if (!mountedRef.current || controller !== abortRef.current)
+                return;
+            setLoadError(timedOut
+                ? tRef.current('state.loadTimeout')
+                : cleanErrorMessage(error instanceof Error ? error.message : String(error)));
+            setPhase('error');
+        }
+        finally {
+            clearTimeout(timer);
+        }
+    }, []);
+    React.useEffect(() => {
+        mountedRef.current = true;
+        void load();
+        return () => {
+            mountedRef.current = false;
+            abortRef.current?.abort();
+        };
+    }, [load]);
+    const change = async (workspace, rawValue) => {
+        if (savingId !== null)
+            return;
+        const tt = tRef.current;
+        const workspaceId = String(workspace?.workspaceId ?? '');
+        if (workspaceId === '')
+            return;
+        const vaultId = rawValue === '' ? null : rawValue;
+        const workspaceName = String(workspace?.title || workspace?.path || workspaceId);
+        setSavingId(workspaceId);
+        setRowMessages(previous => ({ ...previous, [workspaceId]: { kind: 'info', text: tt('workspace.saving') } }));
+        const controller = new AbortController();
+        abortRef.current = controller;
+        try {
+            const call = callRef.current;
+            if (typeof call !== 'function')
+                throw new Error(tt('state.unavailable'));
+            const result = await call('workspace-save', { workspaceId, vaultId }, controller.signal);
+            if (!mountedRef.current)
+                return;
+            if (!result || result.ok !== true) {
+                setRowMessages(previous => ({
+                    ...previous,
+                    [workspaceId]: { kind: 'error', text: tt('workspace.saveFailed', { message: cleanErrorMessage(result?.error?.message) || tt('error.unknown') }) },
+                }));
+                return;
+            }
+            if (Array.isArray(result.value?.vaults))
+                setVaults(result.value.vaults);
+            if (result.value?.assignments !== null && typeof result.value?.assignments === 'object' && !Array.isArray(result.value.assignments)) {
+                setAssignments({ ...result.value.assignments });
+            }
+            setRowMessages(previous => ({
+                ...previous,
+                [workspaceId]: {
+                    kind: 'success',
+                    text: vaultId === null
+                        ? tt('workspace.savedAuto', { workspace: workspaceName })
+                        : tt('workspace.saved', { workspace: workspaceName, vault: vaultId }),
+                },
+            }));
+        }
+        catch (error) {
+            if (!mountedRef.current)
+                return;
+            setRowMessages(previous => ({
+                ...previous,
+                [workspaceId]: { kind: 'error', text: tt('workspace.saveFailed', { message: cleanErrorMessage(error instanceof Error ? error.message : String(error)) }) },
+            }));
+        }
+        finally {
+            if (mountedRef.current)
+                setSavingId(null);
+        }
+    };
+    const rows = Array.isArray(workspaces) ? workspaces : [];
+    const validVaultIds = new Set(vaults.map((vault) => vault?.id).filter((id) => typeof id === 'string'));
+    const currentFor = (workspaceId) => {
+        const assigned = assignments[workspaceId];
+        return typeof assigned === 'string' && validVaultIds.has(assigned) ? assigned : '';
+    };
+    const busy = savingId !== null;
+    return (React.createElement("div", { className: "pkb-root", "data-plugin-root": "dsh-personal-kb-workspaces" },
+        React.createElement("style", null, CSS),
+        React.createElement("div", { className: "pkb-head" },
+            React.createElement("div", { className: "pkb-head-copy" },
+                React.createElement("h3", { className: "pkb-title" }, t('workspace.title')),
+                React.createElement("p", { className: "pkb-sub" }, t('workspace.subtitle'))),
+            React.createElement("div", { className: "pkb-actions" },
+                React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "refresh-workspaces", disabled: phase === 'loading' || busy, onClick: () => { void load(); } }, t('workspace.refresh')))),
+        phase === 'loading' ? React.createElement("p", { className: "pkb-loading", role: "status" }, t('workspace.loading')) : null,
+        phase === 'error' ? (React.createElement("div", { className: "pkb-banner is-error", role: "alert", "data-pkb-error": "workspace-load" },
+            React.createElement("p", null, t('workspace.loadFailed', { message: loadError })),
+            React.createElement("div", null,
+                React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "retry-workspaces", onClick: () => { void load(); } }, t('workspace.retry'))))) : null,
+        phase === 'ready' ? (React.createElement(React.Fragment, null,
+            vaults.length === 0 ? (React.createElement("div", { className: "pkb-banner is-notice", role: "status", "data-pkb-notice": "no-vaults" },
+                React.createElement("p", null, t('workspace.noVaults')))) : null,
+            React.createElement("p", { className: "pkb-hint" }, t('workspace.autoNote')),
+            rows.length === 0 ? (React.createElement("div", { className: "pkb-card" },
+                React.createElement("p", { className: "pkb-empty" }, t('workspace.noWorkspaces')))) : (React.createElement("div", { className: "pkb-workspace-list", role: "list" }, rows.map((workspace) => {
+                const workspaceId = String(workspace?.workspaceId ?? '');
+                const workspaceName = String(workspace?.title || workspace?.path || workspaceId);
+                const current = currentFor(workspaceId);
+                const rowMessage = rowMessages[workspaceId];
+                const sessionCount = Array.isArray(workspace?.sessionIds) ? workspace.sessionIds.length : null;
+                return (React.createElement("div", { className: "pkb-workspace-row", role: "listitem", key: workspaceId, "data-pkb-workspace-row": workspaceId },
+                    React.createElement("div", { className: "pkb-workspace-info" },
+                        React.createElement("span", { className: "pkb-workspace-name" }, workspaceName),
+                        typeof workspace?.path === 'string' && workspace.path !== '' ? React.createElement("span", { className: "pkb-workspace-path" }, workspace.path) : null,
+                        sessionCount !== null ? React.createElement("span", { className: "pkb-workspace-meta" }, t('workspace.sessions', { count: sessionCount })) : null),
+                    React.createElement("div", { className: "pkb-workspace-control" },
+                        React.createElement("label", { className: "pkb-label", htmlFor: `pkb-ws-${workspaceId}` }, t('workspace.fieldLabel')),
+                        React.createElement("select", { id: `pkb-ws-${workspaceId}`, className: "pkb-input", "data-pkb-workspace-select": workspaceId, value: current, disabled: busy || vaults.length === 0, "aria-label": t('workspace.selectLabel', { workspace: workspaceName }), onChange: (event) => { void change(workspace, event.target.value); } },
+                            React.createElement("option", { value: "" }, t('workspace.auto')),
+                            vaults.map((vault) => (React.createElement("option", { key: vault.id, value: vault.id },
+                                vault.id,
+                                vault.default === true ? ` (${t('vault.default')})` : '')))),
+                        rowMessage ? (React.createElement("span", { className: `pkb-row-status is-${rowMessage.kind}`, role: rowMessage.kind === 'error' ? 'alert' : 'status', "aria-live": rowMessage.kind === 'error' ? undefined : 'polite' }, rowMessage.text)) : null)));
+            }))))) : null));
+}
+function registerWorkspaceVaultMenu(ctx, call, contextMenus) {
+    if (!contextMenus || typeof contextMenus.register !== 'function')
+        return undefined;
+    const tt = ctx.locale?.bind ? ctx.locale.bind(NS) : (key) => key;
+    return contextMenus.register({
+        id: 'personal-kb.workspace-vault',
+        target: 'workspace',
+        order: 150,
+        resolve: async (target, signal) => {
+            try {
+                const result = await call('workspace-read', null, signal);
+                if (!result || result.ok !== true) {
+                    return [{ id: 'unavailable', label: tt('workspace.menuReadFailed'), icon: { key: 'personal-kb' }, disabled: true }];
+                }
+                const vaults = Array.isArray(result.value?.vaults) ? result.value.vaults : [];
+                const assignments = result.value?.assignments !== null && typeof result.value?.assignments === 'object' && !Array.isArray(result.value.assignments)
+                    ? result.value.assignments
+                    : {};
+                const workspaceId = String(target?.workspaceId ?? '');
+                const validIds = new Set(vaults.map((vault) => vault?.id).filter((id) => typeof id === 'string'));
+                const current = typeof assignments[workspaceId] === 'string' && validIds.has(assignments[workspaceId]) ? assignments[workspaceId] : null;
+                const failureLabel = tt('workspace.saveFailedShort');
+                const workspaceName = String(target?.displayTitle || target?.workspaceId || '');
+                const runFor = (vaultId) => async () => {
+                    const saved = await call('workspace-save', { workspaceId, vaultId }, undefined);
+                    if (!saved || saved.ok !== true)
+                        throw new Error(saved?.error?.message || tt('error.unknown'));
+                    contextMenus.notify(vaultId === null
+                        ? tt('workspace.savedAuto', { workspace: workspaceName })
+                        : tt('workspace.saved', { workspace: workspaceName, vault: vaultId }), true);
+                };
+                const children = [
+                    { id: 'auto', label: `${current === null ? '✓ ' : ''}${tt('workspace.menuAuto')}`, run: runFor(null), failureLabel },
+                    ...vaults.map((vault) => ({
+                        id: `vault:${vault.id}`,
+                        label: `${current === vault.id ? '✓ ' : ''}${vault.id}${vault.default === true ? ` (${tt('vault.default')})` : ''}`,
+                        run: runFor(vault.id),
+                        failureLabel,
+                    })),
+                ];
+                return [{
+                        id: 'vault-menu',
+                        label: tt('workspace.menuLabel', { current: current ?? tt('workspace.autoShort') }),
+                        icon: { key: 'personal-kb' },
+                        children,
+                    }];
+            }
+            catch (error) {
+                if (signal?.aborted)
+                    throw error;
+                return [{ id: 'unavailable', label: tt('workspace.menuReadFailed'), icon: { key: 'personal-kb' }, disabled: true }];
+            }
+        },
+    });
+}
 function createCall(ctx) {
     const connection = ctx.connection ?? (typeof ctx.get === 'function' ? ctx.get('connection') : undefined);
     const t = ctx.locale?.bind ? ctx.locale.bind(NS) : (key) => key;
@@ -893,16 +1174,39 @@ function createCall(ctx) {
         return connection.rpc.call(CHANNEL, endpoint, payload ?? null, signal);
     };
 }
-exports.inject = ['slots', 'locale', 'connection'];
+exports.inject = ['slots', 'locale', 'connection', 'contextMenus'];
 function apply(ctx) {
     ctx.effect(() => ctx.locale.register(NS, { en: EN, zh: ZH }), 'personal-kb: settings labels');
     const call = createCall(ctx);
+    const tt = ctx.locale?.bind ? ctx.locale.bind(NS) : (key) => key;
     ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
         name: 'plugins.bundle.config',
         key: PACKAGE_NAME,
         locale: NS,
         inject: () => ({ call }),
     }, ConfigPanel));
+    ctx.slots.inject('contextMenu.icon', () => ctx.slots.register({
+        name: 'contextMenu.icon',
+        key: 'personal-kb',
+    }, BookIcon));
+    ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+        name: 'settings.section.icon',
+        id: 'personal-kb-workspaces',
+        order: 45,
+        label: () => tt('workspace.nav'),
+    }, BookIcon));
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: 'personal-kb-workspaces',
+        order: 45,
+        label: () => tt('workspace.nav'),
+        locale: NS,
+        inject: () => ({ call }),
+    }, WorkspaceKbSection));
+    const contextMenus = ctx.contextMenus ?? (typeof ctx.get === 'function' ? ctx.get('contextMenus') : undefined);
+    if (contextMenus !== undefined) {
+        ctx.effect(() => registerWorkspaceVaultMenu(ctx, call, contextMenus) ?? (() => { }), 'personal-kb: workspace vault menu');
+    }
 }
 
     })(exports, module, require);

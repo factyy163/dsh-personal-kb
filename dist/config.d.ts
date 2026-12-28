@@ -60,6 +60,8 @@ export interface Config {
     recall: RecallConfig;
     distill: DistillConfig;
     daily: DailyConfig;
+    /** JSON file holding per-workspace vault overrides. `~` expands to the home directory. */
+    workspaceRoutesPath: string;
 }
 export type PartialConfig = {
     vaults?: VaultConfig[];
@@ -77,6 +79,7 @@ export declare const DEFAULT_VAULTS: VaultConfig[];
 export declare const DEFAULT_RECALL: RecallConfig;
 export declare const DEFAULT_DISTILL: DistillConfig;
 export declare const DEFAULT_DAILY: DailyConfig;
+export declare const DEFAULT_WORKSPACE_ROUTES_PATH = "~/.dsh/kb/workspace-vaults.json";
 /** Schemastery schema consumed by the DSH loader. Cross-field checks run in {@link resolveConfig}. */
 export declare const Config: Schema<Config>;
 /** Expand a leading `~` and resolve against the current directory. */

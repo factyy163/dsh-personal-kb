@@ -44,6 +44,7 @@ export const DEFAULT_DAILY = {
     watchPackages: ['@deepseek-ai/dsh'],
     versionTimeoutMs: 10_000,
 };
+export const DEFAULT_WORKSPACE_ROUTES_PATH = '~/.dsh/kb/workspace-vaults.json';
 const VaultSchema = Schema.object({
     id: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).required(),
     path: Schema.string().min(1).required(),
@@ -96,6 +97,7 @@ export const Config = Schema.object({
     recall: RecallSchema.default({ ...DEFAULT_RECALL }),
     distill: DistillSchema.default({ ...DEFAULT_DISTILL }),
     daily: DailySchema.default({ ...DEFAULT_DAILY, watchPackages: [...DEFAULT_DAILY.watchPackages] }),
+    workspaceRoutesPath: Schema.string().min(1).default(DEFAULT_WORKSPACE_ROUTES_PATH),
 });
 /** Expand a leading `~` and resolve against the current directory. */
 export function expandPath(value) {

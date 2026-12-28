@@ -1,9 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   SETTINGS_RPC_CHANNEL,
   SETTINGS_RPC_READ,
   SETTINGS_RPC_SAVE,
+  SETTINGS_RPC_WORKSPACE_READ,
+  SETTINGS_RPC_WORKSPACE_SAVE,
   createSettingsRpcHandler,
   editableConfig,
   installSettingsRpc,
@@ -11,6 +16,7 @@ import {
   validateSettingsPayload,
 } from '../dist/kb-settings.js'
 import { resolveConfig } from '../dist/config.js'
+import { createWorkspaceVaultAdapter, WorkspaceVaultStore } from '../dist/kb-workspace-routes.js'
 
 const OWNER = { principal: { kind: 'owner' } }
 const GUEST = { principal: { kind: 'guest' } }
@@ -199,4 +205,70 @@ test('settings RPC registration uses an authenticated channel and installs throu
   assert.equal(registered.length, 2)
   const result = await registered[1].handler(SETTINGS_RPC_READ, null, new AbortController().signal, OWNER)
   assert.equal(result.ok, true)
+})
+
+test('workspace routing RPC reads and persists assignments through the host adapter', async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'dsh-personal-kb-workspace-rpc-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 50 }))
+  const registry = { list: () => [{ id: 'ws-a', sessionIds: ['s1'] }, { id: 'ws-b', sessionIds: [] }] }
+  const store = new WorkspaceVaultStore({
+    filePath: path.join(dir, 'workspace-vaults.json'),
+    vaultIds: ['work', 'general'],
+  })
+  const changed = []
+  const adapter = createWorkspaceVaultAdapter({
+    store,
+    registry,
+    vaults: () => [
+      { id: 'work', path: 'C:/Users/test/.dsh/kb/work', default: false },
+      { id: 'general', path: 'C:/Users/test/.dsh/kb/general', default: true },
+    ],
+    onChanged: workspaceId => changed.push(workspaceId),
+  })
+  const handler = createSettingsRpcHandler({
+    getEntry: () => ENTRY,
+    getEditor: () => undefined,
+    getConfig: () => sampleConfig(),
+    workspaceVaults: adapter,
+  })
+  const signal = new AbortController().signal
+  const read = await handler(SETTINGS_RPC_WORKSPACE_READ, null, signal, OWNER)
+  assert.equal(read.ok, true)
+  assert.deepEqual(read.value.vaults.map(vault => vault.id), ['work', 'general'])
+  assert.equal(read.value.vaults[1].default, true)
+  assert.deepEqual(read.value.assignments, {})
+
+  const save = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-a', vaultId: 'work' }, signal, OWNER)
+  assert.equal(save.ok, true)
+  assert.deepEqual(save.value.assignments, { 'ws-a': 'work' })
+  assert.equal(store.get('ws-a'), 'work')
+  assert.deepEqual(changed, ['ws-a'])
+
+  const missingWorkspace = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-missing', vaultId: 'work' }, signal, OWNER)
+  assert.equal(missingWorkspace.ok, false)
+  assert.equal(missingWorkspace.error.code, 'personal-kb/workspace-not-found')
+  const missingVault = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-a', vaultId: 'missing' }, signal, OWNER)
+  assert.equal(missingVault.ok, false)
+  assert.equal(missingVault.error.code, 'personal-kb/invalid-workspace-vault')
+  assert.equal(store.get('ws-a'), 'work', 'rejected vault saves must not alter the assignment')
+  const badPayload = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-a', vaultId: 3 }, signal, OWNER)
+  assert.equal(badPayload.ok, false)
+  assert.equal(badPayload.error.code, 'personal-kb/invalid-workspace-payload')
+  const guestSave = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-a', vaultId: 'general' }, signal, GUEST)
+  assert.equal(guestSave.ok, false)
+  assert.equal(guestSave.error.code, 'personal-kb/forbidden')
+
+  const clear = await handler(SETTINGS_RPC_WORKSPACE_SAVE, { workspaceId: 'ws-a', vaultId: null }, signal, OWNER)
+  assert.equal(clear.ok, true)
+  assert.deepEqual(clear.value.assignments, {})
+  assert.deepEqual(changed, ['ws-a', 'ws-a'])
+
+  const unavailable = createSettingsRpcHandler({
+    getEntry: () => ENTRY,
+    getEditor: () => undefined,
+    getConfig: () => sampleConfig(),
+  })
+  const unavailableRead = await unavailable(SETTINGS_RPC_WORKSPACE_READ, null, signal, OWNER)
+  assert.equal(unavailableRead.ok, false)
+  assert.equal(unavailableRead.error.code, 'personal-kb/workspace-unavailable')
 })

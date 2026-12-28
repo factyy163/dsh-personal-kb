@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -53,6 +53,7 @@ function createFakeContext(options = {}) {
     unarchiveCalls: [],
     readCalls: 0,
     sessionHeaders: [...(options.sessionHeaders ?? [])],
+    workspaces: [...(options.workspaces ?? [])],
     readImpl: options.readSession ?? (async () => {
       throw new Error('unexpected sessionQuery.readSession call')
     }),
@@ -71,7 +72,7 @@ function createFakeContext(options = {}) {
       return [...state.archived]
     },
     list() {
-      return [{ getSessionHeaders: () => state.sessionHeaders }]
+      return state.workspaces.length > 0 ? state.workspaces : [{ getSessionHeaders: () => state.sessionHeaders }]
     },
     async unarchiveSession(sessionId) {
       if (!state.archived.has(sessionId)) return
@@ -219,6 +220,7 @@ function createPluginHarness(options = {}) {
     vaults,
     recall: options.recall ?? {},
     distill: { mode: 'rule', ...(options.distill ?? {}) },
+    workspaceRoutesPath: path.join(root, 'workspace-vaults.json'),
     daily: {
       enabled: true,
       runOnStartupIfDue: false,
@@ -227,10 +229,14 @@ function createPluginHarness(options = {}) {
       ...(options.daily ?? {}),
     },
   }
+  if (options.workspaceRoutes !== undefined) {
+    writeFileSync(config.workspaceRoutesPath, JSON.stringify({ version: 1, workspaces: options.workspaceRoutes }), 'utf8')
+  }
 
   const fake = createFakeContext({
     archivedSessionIds: options.archivedSessionIds ?? [],
     sessionHeaders: options.sessionHeaders ?? [],
+    workspaces: typeof options.workspaces === 'function' ? options.workspaces(paths) : (options.workspaces ?? []),
     readSession: options.readSession,
   })
 
@@ -629,4 +635,80 @@ test('apply wires workspace/session-archived through the real lifecycle: success
   assert.deepEqual(h.state.unarchiveCalls, [failureId])
   assert.equal(observer.listEntries({ status: 'active' }).length, 1)
   assert.ok(h.state.logs.some(log => log.level === 'warn' && log.message.includes(`distillation failed for archived session ${failureId}`)))
+})
+
+test('a workspace vault selection overrides path routing for kb tools and on-demand recall', async (t) => {
+  const h = createPluginHarness({
+    vaults: paths => [
+      { id: 'work', path: path.join(paths.root, 'vault-work'), match: [paths.workspaceDir], default: false },
+      { id: 'general', path: path.join(paths.root, 'vault-general'), match: [], default: true },
+    ],
+    workspaces: paths => [
+      {
+        id: 'ws-alpha',
+        title: 'Alpha',
+        sessionIds: ['session-ws'],
+        getSessionHeaders: () => [{ id: 'session-ws', cwd: paths.workspaceDir }],
+      },
+      {
+        id: 'ws-rules',
+        title: 'Rules',
+        sessionIds: ['session-rules'],
+        getSessionHeaders: () => [{ id: 'session-rules', cwd: paths.workspaceDir }],
+      },
+    ],
+    workspaceRoutes: { 'ws-alpha': 'general' },
+  })
+  t.after(() => h.close())
+
+  const add = h.state.tools.get('kb_add')
+  const search = h.state.tools.get('kb_search')
+  const alphaExec = makeExec('session-ws', h.paths.workspaceDir)
+  const rulesExec = makeExec('session-rules', h.paths.workspaceDir)
+
+  const alphaFact = await add.execute({
+    kind: 'fact',
+    title: 'Alpha 专属事实',
+    content: 'Alpha 工作区专属知识库使用 general 库保存事实。',
+    confidence: 0.9,
+  }, alphaExec)
+  assert.equal(alphaFact.vaultId, 'general', 'the workspace selection must override the cwd prefix route')
+
+  const rulesFact = await add.execute({
+    kind: 'fact',
+    title: '规则事实',
+    content: '没有工作区映射的会话使用 work 库保存规则事实。',
+    confidence: 0.9,
+  }, rulesExec)
+  assert.equal(rulesFact.vaultId, 'work', 'a workspace without an override keeps path-prefix routing')
+
+  const alphaHits = await search.execute({ query: 'Alpha 工作区专属知识库' }, alphaExec)
+  assert.equal(alphaHits.vaultId, 'general')
+  assert.ok(alphaHits.hits.some(hit => hit.id === alphaFact.entryId))
+  assert.equal(alphaHits.hits.some(hit => hit.id === rulesFact.entryId), false)
+  const rulesHits = await search.execute({ query: '规则事实' }, rulesExec)
+  assert.equal(rulesHits.vaultId, 'work')
+  assert.ok(rulesHits.hits.some(hit => hit.id === rulesFact.entryId))
+  assert.equal(rulesHits.hits.some(hit => hit.id === alphaFact.entryId), false)
+
+  const contextDefinition = h.state.contexts.find(entry => entry.name === 'personal-kb:recall')
+  const payload = (sessionId, text) => ({
+    agent: makeAgent(sessionId, h.paths.workspaceDir),
+    messages: [userMessage(text)],
+    turn: 2,
+    step: 1,
+    signal: new AbortController().signal,
+    modelSelection: {},
+  })
+  await h.preStep(payload('session-ws', 'Alpha 工作区专属知识库使用哪个库'))
+  const alphaContext = contextDefinition.text({ session: { id: 'session-ws' } })
+  assert.match(alphaContext, /<knowledge-recall vault="general"/)
+  assert.match(alphaContext, /Alpha 专属事实/)
+  assert.equal(alphaContext.includes('规则事实'), false)
+
+  await h.preStep(payload('session-rules', '规则事实是什么'))
+  const rulesContext = contextDefinition.text({ session: { id: 'session-rules' } })
+  assert.match(rulesContext, /<knowledge-recall vault="work"/)
+  assert.match(rulesContext, /规则事实/)
+  assert.equal(rulesContext.includes('Alpha 专属事实'), false)
 })

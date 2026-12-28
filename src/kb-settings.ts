@@ -2,11 +2,14 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { resolveConfig, type ResolvedConfig } from './config.js'
 import type { KbLogger } from './kb-distill.js'
+import type { WorkspaceVaultAssignments, WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js'
 
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export const SETTINGS_RPC_CHANNEL = '/personal-kb'
 export const SETTINGS_RPC_READ = 'read'
 export const SETTINGS_RPC_SAVE = 'save'
+export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read'
+export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save'
 
 export interface SettingsRpcPeer {
   principal?: { kind?: string }
@@ -37,6 +40,8 @@ export interface SettingsRpcDeps {
   getEditor: () => ConfigEditorLike | undefined
   /** Effective config of the running plugin instance. */
   getConfig: () => ResolvedConfig
+  /** Durable per-workspace vault overrides for the workspace routing endpoints. */
+  workspaceVaults?: WorkspaceVaultRpcAdapter
   packageName?: string
   logger?: KbLogger
 }
@@ -194,12 +199,57 @@ export function createSettingsRpcHandler(deps: SettingsRpcDeps): SettingsRpcHand
         }))
         return { ok: true, value: { saved: true, config: next, meta: hostMeta() } }
       }
+      if (endpoint === SETTINGS_RPC_WORKSPACE_READ) {
+        const adapter = deps.workspaceVaults
+        if (adapter === undefined) {
+          return failure('personal-kb/workspace-unavailable', 'Workspace knowledge-base routing is unavailable in this profile.')
+        }
+        return { ok: true, value: adapter.read() }
+      }
+      if (endpoint === SETTINGS_RPC_WORKSPACE_SAVE) {
+        const adapter = deps.workspaceVaults
+        if (adapter === undefined) {
+          return failure('personal-kb/workspace-unavailable', 'Workspace knowledge-base routing is unavailable in this profile.')
+        }
+        if (!isRecord(payload)) {
+          return failure('personal-kb/invalid-workspace-payload', 'Workspace routing payload must be an object')
+        }
+        const workspaceId = payload.workspaceId
+        if (typeof workspaceId !== 'string' || workspaceId.trim() === '') {
+          return failure('personal-kb/invalid-workspace-payload', 'workspaceId must be a non-empty string')
+        }
+        const vaultId = payload.vaultId
+        if (vaultId !== null && typeof vaultId !== 'string') {
+          return failure('personal-kb/invalid-workspace-payload', 'vaultId must be a string or null')
+        }
+        const id = workspaceId.trim()
+        if (!adapter.hasWorkspace(id)) {
+          return failure('personal-kb/workspace-not-found', `Workspace not found: ${id}`)
+        }
+        if (vaultId !== null && vaultId.trim() === '') {
+          return failure('personal-kb/invalid-workspace-vault', 'Vault ID must be a non-empty string or null')
+        }
+        try {
+          const value: WorkspaceVaultAssignments = adapter.save(id, vaultId === null ? null : vaultId.trim())
+          return { ok: true, value }
+        } catch (error) {
+          if (signal.aborted) throw error
+          const message = errorMessage(error)
+          deps.logger?.warn?.(`personal-kb: workspace routing save failed for ${id}: ${message}`)
+          const code = message.includes('Unknown vault')
+            ? 'personal-kb/invalid-workspace-vault'
+            : 'personal-kb/workspace-save-failed'
+          return failure(code, message)
+        }
+      }
       return failure('personal-kb/unknown-method', `Unknown settings method: ${String(endpoint)}`)
     } catch (error) {
       if (signal.aborted) throw error
       const message = errorMessage(error)
       deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`)
-      const code = endpoint === SETTINGS_RPC_SAVE
+      const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
+        ? `personal-kb/${String(endpoint)}-failed`
+        : endpoint === SETTINGS_RPC_SAVE
         ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('daily.') || message.includes('recall.') || message.includes('vault '))
           ? 'personal-kb/invalid-config'
           : 'personal-kb/save-failed'
@@ -225,6 +275,7 @@ export function installSettingsRpc(
   ctx: SettingsRpcContextLike,
   getConfig: () => ResolvedConfig,
   logger?: KbLogger,
+  options: { workspaceVaults?: WorkspaceVaultRpcAdapter } = {},
 ): void {
   if (typeof ctx.inject !== 'function') return
   const getEditor = (scope?: SettingsRpcScope): ConfigEditorLike | undefined => {
@@ -237,6 +288,7 @@ export function installSettingsRpc(
         getEntry: () => ctx.fiber?.entry,
         getEditor: () => getEditor(scope),
         getConfig,
+        workspaceVaults: options.workspaceVaults,
         logger,
       })
     } catch (error) {

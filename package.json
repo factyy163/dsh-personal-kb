@@ -1,6 +1,6 @@
 {
   "name": "dsh-personal-kb",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing, SQLite FTS5 recall, archive-triggered distillation, daily review reports, kb_* tools, and a Client settings page.",
   "keywords": [
     "deepseek",
@@ -55,7 +55,10 @@
       "inject": [
         "@deepseek-ai/dsh-client-connection",
         "@deepseek-ai/dsh-client-locale",
-        "@deepseek-ai/dsh-client-ui-plugin-manager"
+        "@deepseek-ai/dsh-client-ui-context-menu",
+        "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-workspace"
       ]
     }
   },

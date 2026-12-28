@@ -26,7 +26,7 @@ function sampleConfig() {
   }))
 }
 
-function loadClient(connectionStub) {
+function loadClient(connectionStub, options = {}) {
   let registration
   const sandbox = {
     window: { __ModuleLoader__: { load(value) { registration = value } } },
@@ -41,9 +41,13 @@ function loadClient(connectionStub) {
     if (name === 'react') return React
     throw new Error(`unexpected client require: ${name}`)
   })
-  const state = { registered: [], effects: [], dictionaries: null, slot: null }
+  const state = { registered: [], effects: [], dictionaries: null, slot: null, slots: [], contextMenu: null, notices: [] }
   const ctx = {
     connection: connectionStub ?? { rpc: { call: async () => ({ ok: true, value: {} }) } },
+    contextMenus: options.contextMenus ?? {
+      register(contribution) { state.contextMenu = contribution; return () => {} },
+      notify(text, success) { state.notices.push({ text, success }) },
+    },
     effect(fn) {
       state.effects.push(fn())
       return () => {}
@@ -54,13 +58,22 @@ function loadClient(connectionStub) {
         return () => {}
       },
       bind(ns) {
-        return (key, params) => key
+        return (key, params) => {
+          const dicts = state.dictionaries?.dicts
+          let text = dicts?.zh?.[key] ?? dicts?.en?.[key] ?? key
+          if (params) {
+            for (const [name, value] of Object.entries(params)) text = text.replaceAll(`{${name}}`, String(value))
+          }
+          return text
+        }
       },
     },
     slots: {
       inject(name, callback) {
         state.registered.push(name)
-        state.slot = callback()
+        const registered = callback()
+        state.slots.push({ name, registration: registered })
+        if (name === 'plugins.bundle.config') state.slot = registered
         return () => {}
       },
       register(options, Component) {
@@ -126,10 +139,10 @@ function visibleStatus(renderer) {
   return spans.length > 0 ? textContent(spans[0]) : ''
 }
 
-test('client bundle registers its locale dictionaries and bundle config slot', () => {
+test('client bundle registers its locale dictionaries, bundle config slot and workspace entry points', () => {
   const { exported, state } = loadClient()
-  assert.deepEqual([...exported.inject], ['slots', 'locale', 'connection'])
-  assert.deepEqual(state.registered, ['plugins.bundle.config'])
+  assert.deepEqual([...exported.inject], ['slots', 'locale', 'connection', 'contextMenus'])
+  assert.deepEqual(state.registered, ['plugins.bundle.config', 'contextMenu.icon', 'settings.section.icon', 'settings.section'])
   assert.equal(state.slot.options.name, 'plugins.bundle.config')
   assert.equal(state.slot.options.key, 'dsh-personal-kb')
   assert.equal(state.slot.options.locale, 'personalKb')
@@ -140,6 +153,16 @@ test('client bundle registers its locale dictionaries and bundle config slot', (
   }
   assert.deepEqual(Object.keys(state.dictionaries.dicts.en).sort(), Object.keys(state.dictionaries.dicts.zh).sort())
   assert.equal(typeof state.slot.options.inject().call, 'function')
+  const section = state.slots.find(entry => entry.name === 'settings.section')?.registration
+  assert.equal(section?.options.id, 'personal-kb-workspaces')
+  assert.equal(section?.options.locale, 'personalKb')
+  assert.equal(section?.options.label(), '工作区知识库')
+  assert.equal(typeof section?.options.inject().call, 'function')
+  const sectionIcon = state.slots.find(entry => entry.name === 'settings.section.icon')?.registration
+  assert.equal(sectionIcon?.options.id, 'personal-kb-workspaces')
+  assert.equal(state.contextMenu?.target, 'workspace')
+  assert.equal(state.contextMenu?.id, 'personal-kb.workspace-vault')
+  assert.ok(state.effects.length >= 2)
 })
 
 test('client slot injection calls the Host settings RPC channel', async () => {
@@ -399,4 +422,169 @@ test('settings panel shows read errors and retries', async () => {
   assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'load' }).length, 0)
   assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
   await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+const WORKSPACE_ROWS = [
+  { workspaceId: 'ws-a', title: 'Alpha', path: 'C:/work/alpha', sessionIds: ['s1', 's2'], defaultEnvironmentId: 'env-a', createdAt: '', updatedAt: '' },
+  { workspaceId: 'ws-b', title: 'Beta', path: 'C:/work/beta', sessionIds: [], defaultEnvironmentId: 'env-b', createdAt: '', updatedAt: '' },
+]
+const WORKSPACE_VAULTS = [
+  { id: 'work', path: 'C:/Users/test/.dsh/kb/work', default: false },
+  { id: 'general', path: 'C:/Users/test/.dsh/kb/general', default: true },
+]
+
+async function mountWorkspaceSection(call, workspaces = WORKSPACE_ROWS) {
+  const { state } = loadClient()
+  const registration = state.slots.find(entry => entry.name === 'settings.section').registration
+  const t = translator(state.dictionaries.dicts)
+  const useWorkspaces = selector => selector({ items: workspaces })
+  let renderer
+  await TestRenderer.act(async () => {
+    renderer = TestRenderer.create(React.createElement(registration.Component, { t, call, useWorkspaces }))
+  })
+  await TestRenderer.act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  return { renderer, t, state }
+}
+
+test('workspace knowledge-base section lists workspaces and saves or clears a selection', async () => {
+  const calls = []
+  let assignments = {}
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'workspace-read') return { ok: true, value: { vaults: WORKSPACE_VAULTS, assignments } }
+    if (endpoint === 'workspace-save') {
+      if (payload.vaultId === null) {
+        assignments = Object.fromEntries(Object.entries(assignments).filter(([id]) => id !== payload.workspaceId))
+      } else {
+        assignments = { ...assignments, [payload.workspaceId]: payload.vaultId }
+      }
+      return { ok: true, value: { vaults: WORKSPACE_VAULTS, assignments } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountWorkspaceSection(call)
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-workspace-row': 'ws-a' }).length, 1)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /Alpha/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /2 个会话/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-b' })), /0 个会话/)
+  let select = renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' })
+  assert.equal(select.props.value, '')
+  assert.equal(select.findAllByType('option').length, 3)
+  assert.equal(select.props['aria-label'], 'Alpha 使用的知识库')
+
+  await TestRenderer.act(async () => {
+    select.props.onChange({ target: { value: 'work' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  const save = calls.find(entry => entry.endpoint === 'workspace-save')
+  assert.deepEqual({ ...save.payload }, { workspaceId: 'ws-a', vaultId: 'work' })
+  select = renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' })
+  assert.equal(select.props.value, 'work')
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /已保存：Alpha → work/)
+
+  await TestRenderer.act(async () => {
+    select.props.onChange({ target: { value: '' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  const clears = calls.filter(entry => entry.endpoint === 'workspace-save')
+  assert.equal(clears.length, 2)
+  assert.deepEqual({ ...clears[1].payload }, { workspaceId: 'ws-a', vaultId: null })
+  assert.equal(renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.value, '')
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /Alpha 使用自动路由/)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('workspace knowledge-base section handles empty vaults, save failure and load retry', async () => {
+  let mode = 'empty'
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'workspace-read') {
+      if (mode === 'error') return { ok: false, error: { message: 'Host is still starting' } }
+      return { ok: true, value: { vaults: mode === 'empty' ? [] : WORKSPACE_VAULTS, assignments: {} } }
+    }
+    if (endpoint === 'workspace-save') {
+      if (payload.vaultId === 'work') return { ok: false, error: { message: 'disk is read-only' } }
+      return { ok: true, value: { vaults: WORKSPACE_VAULTS, assignments: { [payload.workspaceId]: payload.vaultId } } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountWorkspaceSection(call)
+  assert.ok(renderer.root.findByProps({ 'data-pkb-notice': 'no-vaults' }))
+  assert.equal(renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.disabled, true)
+
+  mode = 'error'
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'refresh-workspaces')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.ok(renderer.root.findByProps({ 'data-pkb-error': 'workspace-load' }))
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-error': 'workspace-load' })), /Host is still starting/)
+
+  mode = 'ready'
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'retry-workspaces')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'workspace-load' }).length, 0)
+  await TestRenderer.act(async () => {
+    renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.onChange({ target: { value: 'work' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /保存失败：disk is read-only/)
+  assert.equal(renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.value, '')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('workspace context menu shows the current vault and saves a selection with a toast', async () => {
+  const calls = []
+  let assignments = { 'ws-a': 'work' }
+  const connection = {
+    rpc: {
+      async call(channel, endpoint, payload) {
+        calls.push({ channel, endpoint, payload })
+        if (endpoint === 'workspace-read') return { ok: true, value: { vaults: WORKSPACE_VAULTS, assignments } }
+        if (endpoint === 'workspace-save') {
+          if (payload.vaultId === null) {
+            assignments = Object.fromEntries(Object.entries(assignments).filter(([id]) => id !== payload.workspaceId))
+          } else {
+            assignments = { ...assignments, [payload.workspaceId]: payload.vaultId }
+          }
+          return { ok: true, value: { vaults: WORKSPACE_VAULTS, assignments } }
+        }
+        throw new Error(`unexpected endpoint ${endpoint}`)
+      },
+    },
+  }
+  const { state } = loadClient(connection)
+  const target = { kind: 'workspace', value: { workspaceId: 'ws-a', path: 'C:/work/alpha', displayTitle: 'Alpha' } }
+  const actions = await state.contextMenu.resolve(target.value, new AbortController().signal)
+  assert.equal(actions.length, 1)
+  const parent = actions[0]
+  assert.equal(parent.label, '知识库（当前：work）')
+  assert.equal(parent.icon.key, 'personal-kb')
+  assert.deepEqual([...parent.children.map(child => child.id)], ['auto', 'vault:work', 'vault:general'])
+  assert.equal(parent.children.find(child => child.id === 'vault:work').label, '✓ work')
+  assert.equal(parent.children.find(child => child.id === 'vault:general').label, 'general (默认库)')
+
+  await parent.children.find(child => child.id === 'vault:general').run()
+  const save = calls.find(entry => entry.endpoint === 'workspace-save')
+  assert.deepEqual({ ...save.payload }, { workspaceId: 'ws-a', vaultId: 'general' })
+  assert.deepEqual(state.notices.map(notice => ({ text: notice.text, success: notice.success })), [{ text: '已保存：Alpha → general', success: true }])
+  assert.equal(assignments['ws-a'], 'general')
+
+  const refreshed = await state.contextMenu.resolve(target.value, new AbortController().signal)
+  assert.equal(refreshed[0].label, '知识库（当前：general）')
+  await refreshed[0].children.find(child => child.id === 'auto').run()
+  assert.deepEqual({ ...calls.filter(entry => entry.endpoint === 'workspace-save')[1].payload }, { workspaceId: 'ws-a', vaultId: null })
+  assert.deepEqual({ text: state.notices[1].text, success: state.notices[1].success }, { text: '已保存：Alpha 使用自动路由', success: true })
+
+  // A read failure degrades to one disabled row, not a crashed menu.
+  const failing = loadClient({ rpc: { call: async () => ({ ok: false, error: { message: 'offline' } }) } })
+  const degraded = await failing.state.contextMenu.resolve(target.value, new AbortController().signal)
+  assert.deepEqual([degraded[0].label, degraded[0].disabled], ['知识库暂时不可用', true])
+})
+
+test('primary settings actions use the host primary button tokens', () => {
+  assert.match(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*var\(--dsw-alias-button-primary-fill\)/)
+  assert.match(SOURCE, /\.pkb-primary:hover:not\(:disabled\)\s*\{[^}]*var\(--dsw-alias-button-primary-hover\)/)
+  assert.doesNotMatch(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*var\(--dsw-alias-label-primary\)/)
 })

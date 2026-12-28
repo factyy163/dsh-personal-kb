@@ -1,9 +1,12 @@
 import { type ResolvedConfig } from './config.js';
 import type { KbLogger } from './kb-distill.js';
+import type { WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js';
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export declare const SETTINGS_RPC_CHANNEL = "/personal-kb";
 export declare const SETTINGS_RPC_READ = "read";
 export declare const SETTINGS_RPC_SAVE = "save";
+export declare const SETTINGS_RPC_WORKSPACE_READ = "workspace-read";
+export declare const SETTINGS_RPC_WORKSPACE_SAVE = "workspace-save";
 export interface SettingsRpcPeer {
     principal?: {
         kind?: string;
@@ -36,6 +39,8 @@ export interface SettingsRpcDeps {
     getEditor: () => ConfigEditorLike | undefined;
     /** Effective config of the running plugin instance. */
     getConfig: () => ResolvedConfig;
+    /** Durable per-workspace vault overrides for the workspace routing endpoints. */
+    workspaceVaults?: WorkspaceVaultRpcAdapter;
     packageName?: string;
     logger?: KbLogger;
 }
@@ -75,4 +80,6 @@ export declare function registerSettingsRpc(scope: SettingsRpcScope, deps: Setti
  * WebServer. Profiles without them (CLI, tests) keep running without a settings
  * page transport.
  */
-export declare function installSettingsRpc(ctx: SettingsRpcContextLike, getConfig: () => ResolvedConfig, logger?: KbLogger): void;
+export declare function installSettingsRpc(ctx: SettingsRpcContextLike, getConfig: () => ResolvedConfig, logger?: KbLogger, options?: {
+    workspaceVaults?: WorkspaceVaultRpcAdapter;
+}): void;

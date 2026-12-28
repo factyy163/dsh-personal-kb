@@ -23,12 +23,14 @@ function containsPath(candidate, prefix) {
     return child.startsWith(parent + path.sep);
 }
 /**
- * Deterministic workspace-prefix router.
+ * Deterministic workspace router.
  *
  * The longest matching prefix wins, and a prefix only matches on a path boundary:
  * `/work/alpha` matches `/work/alpha` and `/work/alpha/sub`, never `/work/alphabet`.
- * A route is pinned to the session on first use and reused for every later recall,
- * tool call and archive distillation in that session.
+ * A per-workspace vault override (from `workspaceRoutesPath`) wins over prefix
+ * rules and the default vault. Otherwise a route is pinned to the session on
+ * first use and reused for every later recall, tool call and archive
+ * distillation in that session.
  */
 export class KbRouter {
     vaults;
@@ -36,6 +38,9 @@ export class KbRouter {
     rules;
     defaultVault;
     sessionRoutes = new Map();
+    routeWorkspaces = new Map();
+    workspaceOf;
+    getWorkspaceVault;
     now;
     constructor(vaults, options = {}) {
         this.vaults = vaults.map(vault => ({
@@ -44,6 +49,8 @@ export class KbRouter {
         }));
         this.byId = new Map(this.vaults.map(vault => [vault.id, vault]));
         this.now = options.now ?? Date.now;
+        this.workspaceOf = options.workspaceOf;
+        this.getWorkspaceVault = options.getWorkspaceVault;
         this.rules = [];
         for (const vault of this.vaults) {
             for (const rawPrefix of vault.match) {
@@ -67,35 +74,74 @@ export class KbRouter {
         return best?.vault ?? this.defaultVault;
     }
     /**
-     * Resolve once, then pin the result to the session. A missing cwd can still use an
-     * existing pin; a pinned route always wins over the current directory.
+     * Resolve a Session through its workspace override first, then an existing pin,
+     * then the cwd prefix/default route. A workspace selection wins over prefix rules,
+     * applies even when the Session has no cwd, and updates active Sessions on their
+     * next resolution. A missing cwd can still use the mapped/pinned route.
      */
     resolveForSession(sessionId, workspacePath) {
+        const workspaceId = this.workspaceOf?.(sessionId);
+        if (workspaceId !== undefined) {
+            const mappedVaultId = this.getWorkspaceVault?.(workspaceId);
+            if (mappedVaultId !== undefined) {
+                const mappedVault = this.byId.get(mappedVaultId);
+                if (mappedVault !== undefined) {
+                    this.pinSession(sessionId, mappedVault, workspaceId, workspacePath);
+                    return mappedVault;
+                }
+            }
+        }
         const pinned = this.sessionRoutes.get(sessionId);
         if (pinned !== undefined) {
             const vault = this.byId.get(pinned.vaultId);
-            if (vault !== undefined)
+            if (vault !== undefined) {
+                if (workspaceId !== undefined)
+                    this.routeWorkspaces.set(sessionId, workspaceId);
                 return vault;
+            }
             this.sessionRoutes.delete(sessionId);
+            this.routeWorkspaces.delete(sessionId);
         }
         if (typeof workspacePath !== 'string' || workspacePath.trim() === '')
             return null;
         const vault = this.resolve(workspacePath);
         if (vault !== null) {
-            this.sessionRoutes.set(sessionId, {
-                sessionId,
-                vaultId: vault.id,
-                cwd: path.resolve(workspacePath),
-                resolvedAt: this.now(),
-            });
+            this.pinSession(sessionId, vault, workspaceId, workspacePath);
         }
         return vault;
+    }
+    pinSession(sessionId, vault, workspaceId, workspacePath) {
+        const existing = this.sessionRoutes.get(sessionId);
+        const cwd = typeof workspacePath === 'string' && workspacePath.trim() !== ''
+            ? path.resolve(workspacePath)
+            : (existing?.cwd ?? '');
+        this.sessionRoutes.set(sessionId, {
+            sessionId,
+            vaultId: vault.id,
+            cwd,
+            resolvedAt: this.now(),
+        });
+        if (workspaceId !== undefined)
+            this.routeWorkspaces.set(sessionId, workspaceId);
     }
     routeOf(sessionId) {
         return this.sessionRoutes.get(sessionId);
     }
     forgetSession(sessionId) {
         this.sessionRoutes.delete(sessionId);
+        this.routeWorkspaces.delete(sessionId);
+    }
+    /**
+     * Drop pins belonging to a workspace after its vault selection changes, so
+     * existing Sessions resolve again from the new mapping (or auto rules).
+     */
+    invalidateWorkspace(workspaceId) {
+        for (const [sessionId, pinnedWorkspace] of this.routeWorkspaces) {
+            if (pinnedWorkspace === workspaceId) {
+                this.sessionRoutes.delete(sessionId);
+                this.routeWorkspaces.delete(sessionId);
+            }
+        }
     }
     getVault(vaultId) {
         return this.byId.get(vaultId);
