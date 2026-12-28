@@ -583,8 +583,23 @@ test('workspace context menu shows the current vault and saves a selection with 
   assert.deepEqual([degraded[0].label, degraded[0].disabled], ['知识库暂时不可用', true])
 })
 
-test('primary settings actions use the host primary button tokens', () => {
-  assert.match(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*var\(--dsw-alias-button-primary-fill\)/)
-  assert.match(SOURCE, /\.pkb-primary:hover:not\(:disabled\)\s*\{[^}]*var\(--dsw-alias-button-primary-hover\)/)
-  assert.doesNotMatch(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*var\(--dsw-alias-label-primary\)/)
+test('primary settings actions keep readable contrast in enabled and disabled states', () => {
+  // The base control reset must not outrank component colors: `.pkb-root button`
+  // (0,1,1) used to force `color: inherit` onto `.pkb-primary` (0,1,0), making the
+  // blue button inherit dark ink instead of the foreground token.
+  assert.doesNotMatch(SOURCE, /\.pkb-root button[^{]*\{[^}]*color:\s*inherit/)
+  // Host-style blue fill mixed toward the label ink for 4.5:1 at 13px in both themes.
+  assert.match(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--dsw-alias-button-info-fill\) 92%,\s*var\(--dsw-alias-label-primary\)\)/)
+  assert.match(SOURCE, /\.pkb-primary\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary-foreground\)/)
+  assert.match(SOURCE, /\.pkb-primary:hover:not\(:disabled\)\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--dsw-alias-button-info-fill\) 85%,\s*var\(--dsw-alias-label-primary\)\)/)
+  // Disabled: keep the label fully opaque on a pale accent fill rather than fading
+  // the whole button to gray (the previous 0.45 opacity produced ~2.7:1 contrast).
+  assert.match(SOURCE, /\.pkb-primary:disabled\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--dsw-alias-button-info-fill\) 30%,\s*var\(--dsw-alias-bg-base\)\)/)
+  assert.match(SOURCE, /\.pkb-primary:disabled\s*\{[^}]*color:\s*var\(--dsw-alias-label-primary\)/)
+  assert.match(SOURCE, /\.pkb-primary:disabled\s*\{[^}]*opacity:\s*1/)
+  assert.doesNotMatch(SOURCE, /\.pkb-primary\s*\{[^}]*background:\s*var\(--dsw-alias-button-primary-fill\)/)
+  // Equal-specificity rules rely on source order: primary overrides the shared
+  // button rules, and its disabled rule overrides `.pkb-btn:disabled`.
+  assert.ok(SOURCE.indexOf('.pkb-primary {') > SOURCE.indexOf('.pkb-btn {'))
+  assert.ok(SOURCE.indexOf('.pkb-primary:disabled') > SOURCE.indexOf('.pkb-btn:disabled'))
 })

@@ -248,10 +248,10 @@ pnpm run check        # typecheck + 全量测试
 - 召回：预算与转义、pre-step 缓存到同步 context 的当轮注入、`schedule` 等自动输入更新、空 turn 清理、缓存清理；
 - 每日：相似/过时/冲突启发式（含 fact-vs-fact）、Markdown 转义、SemVer 比较、本地版本检测、报告生成与仅检查不安装、调度补跑；
 - 集成：归档补偿、失败恢复、冷会话 pending 文件跨卸载续跑、卸载重启续跑、进行中/排队中重新归档、Host `apply` 的工具/提示/事件注册与真实工具 `execute`。
-- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验、`configEditor` 写入与规范化配置返回；主按钮使用宿主主按钮 token 的 CSS 回归。
+- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验、`configEditor` 写入与规范化配置返回；主按钮使用宿主蓝色 info accent、对比度混合与禁用态可读性的 CSS 回归。
 - 工作区知识库：映射文件原子持久化/清除/损坏容错、成员归属（ `sessionIds` 优先、header 回退）、适配器校验、路由覆盖优先于路径/默认库、无 cwd 映射、活动会话重路由与 `invalidateWorkspace`、悬空库回退；Settings 页面加载/保存/清除/空/错/重试、工作区右键菜单子菜单与 toast；`apply` 集成（工具与召回按工作区选择落到对应库）。
 
-最近一次本地全量：**89/89 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。此前在 DSH `0.4.0-rc.1` 的 Desktop Host 上验证过真实工具 `kb_search` / `kb_add` / `kb_daily_report`、日报落盘与 npm 版本检查、插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401），并做过真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0` 最小激活冒烟。真实 provider 的 LLM 抽取、真实归档/取消归档流程与设置界面/工作区选择的真实点击/视觉未在用户活动窗口上做破坏性验证。
+最近一次本地全量：**89/89 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。此前在 DSH `0.4.0-rc.1` 的 Desktop Host 上验证过真实工具 `kb_search` / `kb_add` / `kb_daily_report`、日报落盘与 npm 版本检查、插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401），并做过真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0` 最小激活冒烟。设置面板的“保存设置”按钮已在本机 DSH Desktop + 护眼暖纸主题浅色下实际核对：禁用态为浅蓝底深色字、启用态为蓝底白字，均清晰可读。真实 provider 的 LLM 抽取、真实归档/取消归档流程与工作区选择的真实点击/视觉未逐一验证。
 
 ## 已知限制
 

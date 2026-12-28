@@ -237,7 +237,7 @@ const SECTION_FIELDS = {
 const CSS = `
 .pkb-root { color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 1.5; display: flex; flex-direction: column; gap: 16px; max-width: 960px; }
 .pkb-root * { box-sizing: border-box; }
-.pkb-root button, .pkb-root input, .pkb-root select, .pkb-root textarea { font: inherit; color: inherit; }
+.pkb-root button, .pkb-root input, .pkb-root select, .pkb-root textarea { font: inherit; }
 .pkb-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .pkb-head-copy { min-width: 0; max-width: 600px; }
 .pkb-title { margin: 0; font-size: 15px; line-height: 1.4; font-weight: 600; }
@@ -251,8 +251,11 @@ const CSS = `
 .pkb-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .pkb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .pkb-btn:focus-visible, .pkb-link:focus-visible, .pkb-switch:focus-visible, .pkb-input:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-link)); outline-offset: 2px; }
-.pkb-primary { background: var(--dsw-alias-button-primary-fill); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
-.pkb-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover); opacity: 1; }
+/* 13px labels keep 4.5:1 on the blue fill: mix in the label ink as the host's merge action does. */
+.pkb-primary { background: color-mix(in srgb, var(--dsw-alias-button-info-fill) 92%, var(--dsw-alias-label-primary)); color: var(--dsw-alias-label-primary-foreground); border-color: transparent; }
+.pkb-primary:hover:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-button-info-fill) 85%, var(--dsw-alias-label-primary)); opacity: 1; }
+/* Fade only the fill when disabled; the label keeps full contrast instead of turning gray-on-gray. */
+.pkb-primary:disabled { background: color-mix(in srgb, var(--dsw-alias-button-info-fill) 30%, var(--dsw-alias-bg-base)); color: var(--dsw-alias-label-primary); opacity: 1; }
 .pkb-link { appearance: none; border: 0; background: none; padding: 4px 0; min-height: 28px; display: inline-flex; align-items: center; color: var(--dsw-alias-link); cursor: pointer; font-size: 12px; line-height: 1.5; }
 .pkb-link:hover:not(:disabled) { text-decoration: underline; }
 .pkb-link:disabled { opacity: 0.45; cursor: not-allowed; }
