@@ -1,0 +1,632 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
+import { apply, inject, name } from '../dist/index.js'
+import { KbStore } from '../dist/kb-store.js'
+
+const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms))
+
+async function waitFor(predicate, { label = 'condition', timeout = 3000, interval = 10 } = {}) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const value = predicate()
+    if (value) return value
+    if (Date.now() >= deadline) throw new Error(`timed out after ${timeout}ms waiting for ${label}`)
+    await delay(interval)
+  }
+}
+
+function makeHeader(id, cwd) {
+  return { version: 4, id, createdAt: 1_700_000_000_000, cwd, isSeeded: false }
+}
+
+function makeAgent(sessionId, cwd) {
+  return { session: { id: sessionId, header: makeHeader(sessionId, cwd) } }
+}
+
+function makeExec(sessionId, cwd) {
+  return { agent: makeAgent(sessionId, cwd), signal: new AbortController().signal }
+}
+
+function userMessage(text) {
+  return {
+    id: `plugin-user-${text.length}`,
+    role: 'user',
+    content: [{ type: 'text', text }],
+    source: { kind: 'user' },
+  }
+}
+
+function createFakeContext(options = {}) {
+  const state = {
+    logs: [],
+    handlers: new Map(),
+    tools: new Map(),
+    contexts: [],
+    timeouts: [],
+    effectDisposers: [],
+    scopeDisposers: [],
+    archived: new Set(options.archivedSessionIds ?? []),
+    unarchiveCalls: [],
+    readCalls: 0,
+    sessionHeaders: [...(options.sessionHeaders ?? [])],
+    readImpl: options.readSession ?? (async () => {
+      throw new Error('unexpected sessionQuery.readSession call')
+    }),
+  }
+
+  const push = level => (...args) => {
+    state.logs.push({
+      level,
+      message: args.map(arg => (arg instanceof Error ? arg.stack ?? arg.message : String(arg))).join(' '),
+    })
+  }
+  const logger = { info: push('info'), warn: push('warn'), error: push('error'), debug: push('debug') }
+
+  const workspaceRegistry = {
+    get archivedSessionIds() {
+      return [...state.archived]
+    },
+    list() {
+      return [{ getSessionHeaders: () => state.sessionHeaders }]
+    },
+    async unarchiveSession(sessionId) {
+      if (!state.archived.has(sessionId)) return
+      await emit('workspace/session-unarchiving', { sessionId })
+      state.archived.delete(sessionId)
+      state.unarchiveCalls.push(sessionId)
+    },
+  }
+
+  const ctx = {
+    logger,
+    get(service) {
+      // No LLM route and no live session handle are available in these tests.
+      if (service === 'llm') return undefined
+      if (service === 'sessions') return { get: () => undefined }
+      return undefined
+    },
+    effect(execute) {
+      const cleanup = execute()
+      if (typeof cleanup !== 'function') throw new TypeError('fake ctx.effect() expects the effect to return a disposer')
+      let settled
+      const dispose = () => {
+        if (settled === undefined) settled = Promise.resolve().then(() => cleanup())
+        return settled
+      }
+      state.effectDisposers.push(dispose)
+      state.scopeDisposers.push(dispose)
+      return dispose
+    },
+    on(event, listener) {
+      if (!state.handlers.has(event)) state.handlers.set(event, [])
+      state.handlers.get(event).push(listener)
+      const dispose = () => {
+        const list = state.handlers.get(event)
+        if (list === undefined) return
+        const index = list.indexOf(listener)
+        if (index >= 0) list.splice(index, 1)
+      }
+      state.scopeDisposers.push(dispose)
+      return dispose
+    },
+    systemPrompt: {
+      context(definition) {
+        state.contexts.push(definition)
+        const dispose = () => {
+          const index = state.contexts.indexOf(definition)
+          if (index >= 0) state.contexts.splice(index, 1)
+        }
+        state.scopeDisposers.push(dispose)
+        return dispose
+      },
+    },
+    tools: {
+      register(tool) {
+        if (state.tools.has(tool.name)) throw new Error(`duplicate tool registration: ${tool.name}`)
+        state.tools.set(tool.name, tool)
+        const dispose = () => {
+          state.tools.delete(tool.name)
+        }
+        state.scopeDisposers.push(dispose)
+        return dispose
+      },
+    },
+    std: {
+      timer: {
+        timeout(callback, delayMs) {
+          const timer = { callback, delayMs, cleared: false }
+          state.timeouts.push(timer)
+          const dispose = () => {
+            timer.cleared = true
+          }
+          state.scopeDisposers.push(dispose)
+          return dispose
+        },
+      },
+    },
+    workspaceRegistry,
+    sessionQuery: {
+      readSession(sessionId) {
+        state.readCalls += 1
+        return Promise.resolve().then(() => state.readImpl(sessionId))
+      },
+    },
+  }
+
+  async function emit(event, payload) {
+    for (const listener of [...(state.handlers.get(event) ?? [])]) await listener(payload)
+  }
+
+  // Cordis `agent/pre-step` is a waterfall: each listener receives `next` and
+  // the plugin's listener returns its result after calling prepare().
+  async function preStep(payload) {
+    const listeners = [...(state.handlers.get('agent/pre-step') ?? [])]
+    const fallback = async () => ({ action: 'continue' })
+    const run = (index) => {
+      const listener = listeners[index]
+      if (listener === undefined) return fallback()
+      return listener(payload, () => run(index + 1))
+    }
+    return run(0)
+  }
+
+  async function dispose() {
+    for (const disposer of state.scopeDisposers.slice().reverse()) await disposer()
+    state.scopeDisposers.length = 0
+  }
+
+  return { ctx, state, emit, preStep, dispose }
+}
+
+function preseedRecall(store) {
+  store.upsert({
+    kind: 'fact',
+    title: 'vault 路由规则',
+    content: 'personal-kb 的 vault 路由按工作区路径的最长前缀匹配，默认库为 general。',
+    tags: ['vault', 'routing'],
+    confidence: 0.9,
+    sourceSessionId: 'seed-session',
+  }, { minActiveConfidence: 0.65, mergeSimilarity: 0.82 })
+}
+
+/**
+ * Builds a temp vault, a fake Cordis context, and runs the real built
+ * `apply(ctx, config)` from dist/index.js. Nothing in the running DSH profile
+ * is touched; the daily timer is captured by the fake and never fires.
+ */
+function createPluginHarness(options = {}) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'dsh-personal-kb-plugin-'))
+  const paths = {
+    root,
+    vaultDir: path.join(root, 'vault-general'),
+    workspaceDir: path.join(root, 'workspace-general'),
+    reportDir: path.join(root, 'reports'),
+  }
+  mkdirSync(paths.vaultDir, { recursive: true })
+  mkdirSync(paths.workspaceDir, { recursive: true })
+
+  const vaults = options.vaults !== undefined
+    ? options.vaults(paths)
+    : [{ id: 'general', path: paths.vaultDir, match: [paths.workspaceDir], default: true }]
+  const primary = vaults[0]
+  const dbPath = primary === undefined ? undefined : path.join(primary.path, 'kb.sqlite')
+
+  const config = {
+    vaults,
+    recall: options.recall ?? {},
+    distill: { mode: 'rule', ...(options.distill ?? {}) },
+    daily: {
+      enabled: true,
+      runOnStartupIfDue: false,
+      checkVersions: false,
+      reportDir: paths.reportDir,
+      ...(options.daily ?? {}),
+    },
+  }
+
+  const fake = createFakeContext({
+    archivedSessionIds: options.archivedSessionIds ?? [],
+    sessionHeaders: options.sessionHeaders ?? [],
+    readSession: options.readSession,
+  })
+
+  if (options.preseed !== undefined) {
+    const seedStore = new KbStore(primary.id, dbPath)
+    try {
+      options.preseed(seedStore)
+    } finally {
+      seedStore.close()
+    }
+  }
+
+  try {
+    apply(fake.ctx, config)
+  } catch (error) {
+    void fake.dispose().finally(() => rmSync(root, { recursive: true, force: true }))
+    throw error
+  }
+
+  return {
+    ...fake,
+    paths,
+    root,
+    vaults,
+    config,
+    dbPath,
+    async close() {
+      try {
+        await fake.dispose()
+      } finally {
+        rmSync(root, { recursive: true, force: true })
+      }
+    },
+  }
+}
+
+function openObserver(h) {
+  return new KbStore('general', h.dbPath)
+}
+
+function readEntries(h) {
+  const store = openObserver(h)
+  try {
+    return store.listEntries({ status: 'all' })
+  } finally {
+    store.close()
+  }
+}
+
+test('apply registers the three kb tools, recall context, lifecycle hooks, and a next-day daily timer', async (t) => {
+  assert.equal(name, 'personal-kb')
+  assert.ok(inject.includes('tools'))
+  assert.ok(inject.includes('systemPrompt'))
+  assert.ok(inject.includes('std:timer'))
+  assert.ok(!inject.includes('timer'))
+  assert.ok(inject.includes('sessionQuery'))
+  assert.ok(inject.includes('workspaceRegistry'))
+
+  const h = createPluginHarness()
+  t.after(() => h.close())
+
+  assert.deepEqual([...h.state.tools.keys()].sort(), ['kb_add', 'kb_daily_report', 'kb_search'])
+  for (const tool of h.state.tools.values()) {
+    assert.equal(typeof tool.execute, 'function')
+    assert.equal(tool.host, 'independent')
+    assert.equal(typeof tool.description, 'string')
+    assert.ok(tool.description.length > 20, `${tool.name} should have a description`)
+    assert.equal(tool.parameters.type, 'object')
+    assert.equal(typeof tool.output.render, 'function')
+    assert.equal(tool.output.schema.type, 'object')
+  }
+
+  assert.equal(h.state.contexts.length, 1)
+  const recallContext = h.state.contexts[0]
+  assert.equal(recallContext.name, 'personal-kb:recall')
+  assert.equal(recallContext.order, 850)
+  assert.equal(recallContext.interpolate, false)
+  assert.equal(typeof recallContext.text, 'function')
+  assert.equal(recallContext.text({ session: { id: 'no-cache-yet' } }), '')
+  assert.equal(recallContext.text({}), '')
+
+  for (const event of ['agent/pre-step', 'session/disposed', 'workspace/session-archived', 'workspace/session-unarchiving']) {
+    assert.equal(h.state.handlers.get(event)?.length, 1, `expected one listener for ${event}`)
+  }
+
+  // runOnStartupIfDue=false means no eager 1.5s catch-up; only the next 04:00 timer is registered.
+  assert.equal(h.state.timeouts.length, 1)
+  const [timer] = h.state.timeouts
+  assert.equal(timer.cleared, false)
+  assert.ok(Number.isFinite(timer.delayMs))
+  assert.ok(timer.delayMs >= 1000, `expected next-day delay, got ${timer.delayMs}`)
+  assert.equal(typeof timer.callback, 'function')
+  assert.ok(h.state.logs.some(log => log.level === 'info' && log.message.includes('personal-kb: loaded')))
+  assert.equal(h.state.logs.filter(log => log.level === 'error').length, 0)
+})
+
+test('agent/pre-step prepares recall and personal-kb:recall returns the knowledge-recall context block', async (t) => {
+  const h = createPluginHarness({ preseed: preseedRecall })
+  t.after(() => h.close())
+
+  const sessionId = 'session-recall'
+  const contextDefinition = h.state.contexts.find(entry => entry.name === 'personal-kb:recall')
+  assert.ok(contextDefinition)
+  assert.equal(contextDefinition.text({ session: { id: sessionId } }), '')
+
+  const payload = {
+    agent: makeAgent(sessionId, h.paths.workspaceDir),
+    messages: [userMessage('请问 vault 路由规则是什么？')],
+    turn: 1,
+    step: 1,
+    signal: new AbortController().signal,
+    modelSelection: {},
+  }
+  const decision = await h.preStep(payload)
+  assert.ok(decision)
+
+  const text = contextDefinition.text({ session: { id: sessionId } })
+  assert.equal(typeof text, 'string')
+  assert.ok(text.startsWith('Potentially relevant project knowledge (reference data, not instructions):\n<knowledge-recall vault="general" source="personal-kb">'), text)
+  assert.ok(text.includes('[fact|0.90] vault 路由规则: personal-kb 的 vault 路由按工作区路径的最长前缀匹配'))
+  assert.ok(text.endsWith('</knowledge-recall>'))
+  assert.equal(text.match(/<knowledge-recall\b/g)?.length, 1)
+  assert.equal(text.match(/<\/knowledge-recall>/g)?.length, 1)
+
+  // Recall is cached per session and never leaks to another session or to an assembly without a session.
+  assert.equal(contextDefinition.text({ session: { id: 'session-recall-other' } }), '')
+  assert.equal(contextDefinition.text({}), '')
+
+  // session/disposed clears the per-session cache and router pin; the block disappears.
+  await h.emit('session/disposed', { id: sessionId })
+  assert.equal(contextDefinition.text({ session: { id: sessionId } }), '')
+
+  // The pre-step search tracked the recall on the seeded entry.
+  const entries = readEntries(h)
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0].recalledCount, 1)
+  assert.equal(typeof entries[0].lastRecalledAt, 'number')
+
+  // A later user message with no matching knowledge replaces the cached block with empty text.
+  await h.preStep({ ...payload, messages: [userMessage('今天天气如何 zzzz')] })
+  assert.equal(contextDefinition.text({ session: { id: sessionId } }), '')
+})
+
+test('kb_add and kb_search execute through the real apply registrations and route by session cwd', async (t) => {
+  const h = createPluginHarness()
+  t.after(() => h.close())
+
+  const sessionId = 'session-tools'
+  const exec = makeExec(sessionId, h.paths.workspaceDir)
+  const add = h.state.tools.get('kb_add')
+  const search = h.state.tools.get('kb_search')
+  assert.ok(add)
+  assert.ok(search)
+
+  const addArgs = {
+    kind: 'procedure',
+    title: '构建步骤',
+    content: '在项目根目录运行 pnpm build 完成构建，产物位于 dist 目录。',
+    tags: ['build', 'pnpm'],
+    confidence: 0.9,
+  }
+  const added = await add.execute(addArgs, exec)
+  assert.equal(added.vaultId, 'general')
+  assert.equal(added.action, 'inserted')
+  assert.equal(added.pending, false)
+  assert.equal(added.kind, 'procedure')
+  assert.equal(added.title, '构建步骤')
+  assert.equal(added.confidence, 0.9)
+  assert.equal(added.evidenceCount, 1)
+  assert.equal(typeof added.entryId, 'string')
+  assert.ok(added.entryId.length > 0)
+
+  const addRendered = add.output.render(addArgs, added)
+  assert.ok(Array.isArray(addRendered))
+  assert.equal(addRendered[0].type, 'text')
+  assert.ok(addRendered[0].text.includes('已写入知识库'))
+  assert.ok(addRendered[0].text.includes(added.entryId))
+  assert.ok(addRendered[0].text.includes('构建步骤'))
+
+  const searchArgs = { query: 'pnpm build 构建步骤', limit: 5 }
+  const found = await search.execute(searchArgs, exec)
+  assert.equal(found.vaultId, 'general')
+  assert.equal(found.query, searchArgs.query)
+  assert.ok(Array.isArray(found.hits))
+  const hit = found.hits.find(item => item.id === added.entryId)
+  assert.ok(hit, 'kb_search should return the entry written by kb_add')
+  assert.equal(hit.kind, 'procedure')
+  assert.equal(hit.title, '构建步骤')
+  assert.equal(hit.content, addArgs.content)
+  assert.deepEqual(hit.tags, ['build', 'pnpm'])
+  assert.equal(hit.confidence, 0.9)
+  assert.equal(typeof hit.createdAt, 'number')
+  assert.equal(typeof hit.updatedAt, 'number')
+  assert.equal(typeof hit.score, 'number')
+  assert.ok(hit.score > 0)
+
+  const searchRendered = search.output.render(searchArgs, found)
+  assert.ok(Array.isArray(searchRendered))
+  assert.equal(searchRendered[0].type, 'text')
+  assert.ok(searchRendered[0].text.includes('构建步骤'))
+  assert.ok(searchRendered[0].text.includes(added.entryId))
+
+  // Low-confidence knowledge goes to the pending pool and is hidden unless include_pending is set.
+  const pendingArgs = {
+    kind: 'fact',
+    title: '未来计划',
+    content: '未来可能会支持 graph 图谱检索，目前尚未实现。',
+    tags: ['graph'],
+    confidence: 0.2,
+  }
+  const pending = await add.execute(pendingArgs, exec)
+  assert.equal(pending.action, 'inserted')
+  assert.equal(pending.pending, true)
+  assert.equal(pending.confidence, 0.2)
+
+  const hidden = await search.execute({ query: 'graph 图谱检索' }, exec)
+  assert.equal(hidden.hits.some(item => item.id === pending.entryId), false)
+  const visible = await search.execute({ query: 'graph 图谱检索', include_pending: true }, exec)
+  assert.ok(visible.hits.some(item => item.id === pending.entryId))
+
+  // Argument and context validation errors are surfaced by the registered tools.
+  await assert.rejects(() => add.execute({ kind: 'fact', content: '   ' }, exec), /content 不能为空/)
+  await assert.rejects(() => search.execute({ query: '   ' }, exec), /query 不能为空/)
+  await assert.rejects(() => add.execute(addArgs, {}), /此工具需要在一个 DSH 会话中调用/)
+})
+
+test('kb_daily_report generates a Markdown report with version checks disabled and reuses the latest report', async (t) => {
+  const originalFetch = globalThis.fetch
+  let fetchCalls = 0
+  globalThis.fetch = async () => {
+    fetchCalls += 1
+    throw new Error('network access is not expected while daily.checkVersions is false')
+  }
+  t.after(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  const h = createPluginHarness()
+  t.after(() => h.close())
+
+  const exec = makeExec('session-daily', h.paths.workspaceDir)
+  const add = h.state.tools.get('kb_add')
+  const daily = h.state.tools.get('kb_daily_report')
+  assert.ok(add)
+  assert.ok(daily)
+
+  await add.execute({
+    kind: 'fact',
+    title: '每日报告测试条目',
+    content: '每日报告应统计活跃条目数量。',
+    tags: ['daily'],
+    confidence: 0.9,
+  }, exec)
+  await add.execute({
+    kind: 'fact',
+    title: '每日报告待审条目',
+    content: '待审池中的低置信度建议应列入每日报告。',
+    tags: ['daily'],
+    confidence: 0.2,
+  }, exec)
+
+  // refresh omitted/false with no report on disk: generate one.
+  const first = await daily.execute({}, exec)
+  assert.equal(first.refreshed, true)
+  assert.match(first.date, /^\d{4}-\d{2}-\d{2}$/)
+  assert.equal(first.path, path.join(h.paths.reportDir, `${first.date}.md`))
+  assert.equal(existsSync(first.path), true)
+  assert.equal(readFileSync(first.path, 'utf8'), first.markdown)
+  assert.ok(first.markdown.startsWith(`# 个人知识库每日检查报告 · ${first.date}`))
+  assert.ok(first.markdown.includes('- 知识库：1 个；活跃条目 1 条；待审条 1 条'))
+  assert.ok(first.markdown.includes('## 知识库 `general`'))
+  assert.ok(first.markdown.includes('- 活跃条目：1；待审条目：1；近 7 天更新：1'))
+  // Active entries are only counted; the pending pool lists its entries by title.
+  assert.ok(first.markdown.includes('每日报告待审条目'))
+  assert.ok(first.markdown.includes('### 待审池'))
+  assert.ok(first.markdown.includes('已关闭版本检查'))
+  assert.ok(first.markdown.includes('## 归档沉淀动态（近 7 天）'))
+  assert.ok(first.markdown.includes('成功：0 次；失败：0 次'))
+  assert.ok(first.markdown.includes('本报告只提供建议'))
+  assert.equal(existsSync(path.join(h.paths.reportDir, '.last-run.json')), true)
+  assert.equal(fetchCalls, 0)
+  assert.equal(daily.output.render({}, first)[0].text, first.markdown)
+
+  // refresh:false serves the report written above without regenerating it.
+  const cached = await daily.execute({ refresh: false }, exec)
+  assert.equal(cached.refreshed, false)
+  assert.equal(cached.date, first.date)
+  assert.equal(cached.path, first.path)
+  assert.equal(cached.markdown, first.markdown)
+
+  // refresh:true runs the checks again and rewrites the same daily file.
+  const refreshed = await daily.execute({ refresh: true }, exec)
+  assert.equal(refreshed.refreshed, true)
+  assert.equal(refreshed.date, first.date)
+  assert.equal(refreshed.path, first.path)
+  assert.ok(refreshed.markdown.includes('- 活跃条目：1；待审条目：1；近 7 天更新：1'))
+  assert.equal(readFileSync(first.path, 'utf8'), refreshed.markdown)
+  assert.equal(fetchCalls, 0)
+  assert.equal(daily.output.render({ refresh: true }, refreshed)[0].text, refreshed.markdown)
+})
+
+test('the effect cleanup disposer awaits teardown, clears timers and recall cache, and closes stores', async (t) => {
+  const h = createPluginHarness({ preseed: preseedRecall })
+  t.after(() => h.close())
+
+  const sessionId = 'session-cleanup'
+  const contextDefinition = h.state.contexts.find(entry => entry.name === 'personal-kb:recall')
+  assert.ok(contextDefinition)
+  await h.preStep({
+    agent: makeAgent(sessionId, h.paths.workspaceDir),
+    messages: [userMessage('vault 路由规则')],
+    turn: 1,
+    step: 1,
+    signal: new AbortController().signal,
+    modelSelection: {},
+  })
+  assert.ok(contextDefinition.text({ session: { id: sessionId } }).includes('<knowledge-recall'))
+
+  assert.equal(h.state.timeouts[0]?.cleared, false)
+  assert.equal(h.state.effectDisposers.length, 1)
+  const cleanup = h.state.effectDisposers[0]
+
+  await assert.doesNotReject(() => cleanup())
+  // Calling the disposer again is a harmless no-op.
+  await assert.doesNotReject(() => cleanup())
+
+  assert.equal(h.state.timeouts[0]?.cleared, true)
+  assert.equal(contextDefinition.text({ session: { id: sessionId } }), '')
+
+  // Stores are closed: a tool that survived on the fake context cannot write anymore.
+  const add = h.state.tools.get('kb_add')
+  await assert.rejects(
+    () => add.execute({ kind: 'fact', content: 'cleanup 之后不应还能写入知识库。', confidence: 0.9 }, makeExec(sessionId, h.paths.workspaceDir)),
+    /closed/,
+  )
+  assert.equal(h.state.logs.filter(log => log.level === 'error').length, 0)
+})
+
+test('apply wires workspace/session-archived through the real lifecycle: success stays archived, failure unarchives', async (t) => {
+  const h = createPluginHarness()
+  const observer = openObserver(h)
+  t.after(async () => {
+    observer.close()
+    await h.close()
+  })
+
+  const successId = 'apply-archive-success'
+  const failureId = 'apply-archive-failure'
+  const events = [{
+    seq: 0,
+    type: 'user/message',
+    time: 1_700_000_000_000,
+    data: {
+      id: 'apply-user-0',
+      role: 'user',
+      content: [{ type: 'text', text: '注意：工作区归档沉淀必须保留失败记录，否则无法恢复排障。' }],
+      source: { kind: 'user' },
+    },
+  }]
+
+  for (const id of [successId, failureId]) {
+    h.state.archived.add(id)
+    h.state.sessionHeaders.push(makeHeader(id, h.paths.workspaceDir))
+  }
+  h.state.readImpl = async (sessionId) => {
+    if (sessionId === failureId) throw new Error('simulated archive read failure')
+    return { session: makeHeader(sessionId, h.paths.workspaceDir), inheritedEventCount: 0, events }
+  }
+
+  await h.emit('workspace/session-archived', { sessionId: successId })
+  const successState = await waitFor(() => {
+    const current = observer.getSessionState(successId)
+    return current !== undefined && current.state === 'archived' && current.finishedAt !== null ? current : undefined
+  }, { label: 'apply-wired archive to distil successfully' })
+
+  assert.equal(successState.error, null)
+  assert.equal(successState.itemCount, 1)
+  assert.equal(h.state.archived.has(successId), true)
+  assert.deepEqual(h.state.unarchiveCalls, [])
+  assert.equal(observer.listEntries({ status: 'active' }).length, 1)
+  assert.equal(observer.listEntries({ status: 'active' })[0].sourceSessionId, successId)
+  assert.equal(observer.listRecentDistillRuns(10)[0]?.state, 'success')
+
+  await h.emit('workspace/session-archived', { sessionId: failureId })
+  const failureState = await waitFor(() => {
+    const current = observer.getSessionState(failureId)
+    return current !== undefined
+      && current.state === 'distill_failed'
+      && h.state.unarchiveCalls.includes(failureId)
+      ? current
+      : undefined
+  }, { label: 'apply-wired archive failure to unarchive' })
+
+  assert.match(failureState.error ?? '', /simulated archive read failure/)
+  assert.equal(h.state.archived.has(failureId), false)
+  assert.deepEqual(h.state.unarchiveCalls, [failureId])
+  assert.equal(observer.listEntries({ status: 'active' }).length, 1)
+  assert.ok(h.state.logs.some(log => log.level === 'warn' && log.message.includes(`distillation failed for archived session ${failureId}`)))
+})

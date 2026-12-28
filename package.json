@@ -1,0 +1,108 @@
+{
+  "name": "dsh-personal-kb",
+  "version": "0.1.1",
+  "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing, SQLite FTS5 recall, archive-triggered distillation, daily review reports, kb_* tools, and a Client settings page.",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "knowledge-base",
+    "personal-knowledge-base",
+    "memory",
+    "sqlite",
+    "fts5",
+    "recall",
+    "cordis",
+    "知识库",
+    "个人知识库",
+    "记忆"
+  ],
+  "author": "zhongfu",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "client",
+    "scripts",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "icon": "icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1",
+    "node": ">=24.22.3"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/factyy163/dsh-personal-kb.git"
+  },
+  "homepage": "https://github.com/factyy163/dsh-personal-kb#readme",
+  "bugs": {
+    "url": "https://github.com/factyy163/dsh-personal-kb/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-llm": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/dsh-tools": ">=0.4.0-rc.1 <0.5.0",
+    "@deepseek-ai/schemastery": ">=3.21.0 <4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
+    "build:host": "tsc -p tsconfig.json",
+    "build:client": "node scripts/build-client.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
+    "test": "node --test test/*.test.mjs",
+    "check": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json --noEmit && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.3.0",
+    "@deepseek-ai/cordis-plugin-timer": "1.4.0",
+    "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-session-query": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-system-prompt": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-workspace": "0.4.0-rc.1",
+    "@deepseek-ai/schemastery": "3.21.0",
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.3.4",
+    "react": "19.3.1",
+    "react-test-renderer": "19.3.1",
+    "typescript": "6.0.3"
+  }
+}

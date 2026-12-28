@@ -1,0 +1,368 @@
+# dsh-personal-kb 架构与实现说明
+
+本文档记录实际实现（不是最初设计稿的逐字复刻），面向维护者和需要审计数据流的使用者。运行目标为 DeepSeek Harness `0.4.0-rc.1` / Cordis `4.3.0`（timer 服务键 `std:timer`）。
+
+## 1. 设计目标与对原方案的修正
+
+原方案的五模块 + 数据层划分保留：
+
+| 原方案模块 | 实现文件 | 说明 |
+|---|---|---|
+| `kb-router.ts` | `src/kb-router.ts` | 最长前缀路由 + 会话级 pin |
+| `kb-store.ts` | `src/kb-store.ts` | `node:sqlite` + FTS5 + 事务、搜索、合并、状态表 |
+| `kb-distill.ts` | `src/kb-distill.ts` | LLM 结构化抽取、规则回退、JSON 校验、去重应用 |
+| `kb-recall.ts` | `src/kb-recall.ts` | pre-step 检索缓存 + 同步 context 注入 |
+| `kb-daily.ts` | `src/kb-daily.ts` | 每日检查、启发式、npm 版本、Markdown 报告、调度 |
+| `kb-lifecycle.ts` | `src/kb-lifecycle.ts` | 归档 → 沉淀 → 保持隐藏/失败恢复的状态机 |
+| `tools.ts` | `src/tools.ts` | `kb_search` / `kb_add` / `kb_daily_report` |
+| `config.ts` | `src/config.ts` | Schemastery 配置 schema + 跨字段解析 |
+| `kb-settings.ts` | `src/kb-settings.ts` | Client 设置面板的 owner-only Connection RPC、跨字段校验、configEditor 写入 |
+| `index.ts` | `src/index.ts` | Host 入口、依赖注入、lifecycle 注册 |
+| `client/index.tsx` | `dist/client.js`（经 `scripts/build-client.mjs`） | Client 设置面板 React 组件与 `plugins.bundle.config` 注册 |
+
+对最初设计中 API 假设的修正（均以运行中源码/类型核对为准）：
+
+1. **`session/disposed` 不是归档事件。** `dsh-session-store` 在会话离开 store 时派发它；`dsh-api-session-controller` 用它发 `api-session/removed`。归档不会因为用户点击归档而必然产生该事件，反而可能在切换/销毁时产生。本插件只用它清理缓存与路由 pin，归档触发改为 `workspace/session-archived`。
+2. **归档接口。** `storageDomain` 不用来直接写 `archivedSessionIds`；当前 `workspaceRegistry.archiveSession()` / `unarchiveSession()` 是官方公开接口。`archiveSession` 在持久化归档集合之后才在写队列内派发 `workspace/session-archived`。因此“先沉淀后隐藏”通过失败补偿（失败即 `unarchiveSession`）和持久化 `queued` 标记实现，详见 §5。
+3. **注入时机。** `systemPrompt.assemble()` 在 `agent/pre-step` 之前执行；只有 `refreshContext()` 在 pre-step 之后再次调用已注册 `systemPrompt.context()` 的 `text()`。本插件在 pre-step 写缓存，context 回调只读缓存；这样当轮输入得到当轮召回。`systemPrompt.context` 的结果由 agent loop 作为 **runtime-context 用户角色快照** 写入会话，而不是 system 角色消息；这符合 0.4.0-rc.1 官方契约。
+4. **`ctx.std.timer`。** Cordis 4.3.0 将 timer 服务键迁移为 `std:timer`（`@deepseek-ai/cordis-plugin-timer` 1.4.0），插件在 `inject` 中声明 `std:timer`，并通过 `ctx.std.timer.timeout()` 递归调度本地时间，而非固定 `interval(msUntilNext)`：固定间隔在夏令时切换后会偏离 04:00。`ctx.std.timer.timeout()` 返回 disposer，且由插件 effect 持有。
+5. **LLM 调用。** 用 `ctx.get('llm')`（可选服务）调用 `llm.stream(GenerateOptions)`，读取 `request/header` 事件获取会话最后一次 provider/model；支持配置固定路由。不注入 `llm`，这样没有 LLM 的 profile 仍可加载（rule/auto 回退）。
+6. **读取会话。** 不直接解析 JSONL 文件，而是调用 `ctx.sessionQuery.readSession(sessionId)`；它统一处理 live/persisted 优先级、zstd 解压和回放校验，返回 `SessionLogSnapshot`。所需包为 DSH 0.4.0-rc.1 自带。
+
+## 2. 模块关系与数据流
+
+```text
+                 ┌──────────────────────────────┐
+                 │  index.ts (apply / inject)   │
+                 └───────┬───────┬──────┬───────┘
+                         │       │      │
+              ┌──────────▼─┐ ┌───▼──┐ ┌─▼────────┐
+              │ KbRouter   │ │Config│ │ tools.ts │
+              └─────┬──────┘ └──────┘ └────┬─────┘
+                    │ route               │ kb_search / kb_add / kb_daily_report
+      ┌─────────────▼──────────┐          │
+      │  Map<vaultId, KbStore> │◄─────────┘
+      └───┬───────────┬────────┘
+          │           │
+  ┌───────▼──────┐ ┌──▼───────────────┐ ┌──────────────────┐
+  │ kb-recall.ts │ │ kb-lifecycle.ts  │ │ kb-daily.ts      │
+  │ pre-step →   │ │ archive event →  │ │ std:timer/手动 →  │
+  │ cache → ctx  │ │ queue → distill  │ │ 启发式 + npm → md│
+  └──────────────┘ └──┬───────────────┘ └──────────────────┘
+                      │
+                 ┌────▼─────────────┐
+                 │ kb-distill.ts    │
+                 │ LLM / rule →     │
+                 │ candidates → store│
+                 └──────────────────┘
+```
+
+运行时只有内存中的 `Map<vaultId, KbStore>` 与每个会话的召回缓存；所有持久状态在 SQLite 中。
+
+## 3. 路由（`KbRouter`）
+
+- 配置解析阶段（`resolveConfig`）把 `~` 展开、`path.resolve`，校验 id 正则、路径唯一、默认库至多一个、区间与布尔字段。
+- 构造时把每个 `match` 前缀归一化（Windows 小写、去尾部多余分隔符），保存 `(vault, prefix, length)`。
+- `resolve(cwd)`：对每个前缀执行 `containsPath(candidate, prefix)`，即 `candidate === prefix` 或在边界 `prefix + sep` 内；取 `prefix.length` 最长者；未命中返回 `defaultVault`；`cwd` 为空/空白直接返回 `null`，不猜默认库。
+- 会话 pin：`resolveForSession(sessionId, cwd)` 先查 `sessionRoutes`，有 pin 且对应 vault 仍存在则直接返回；否则解析并写入 `{sessionId, vaultId, cwd, resolvedAt}`。这保证同一会话后续检索/工具/归档不会读到另一个项目的库。
+- `session/disposed` 或显式 `forgetSession` 删除 pin；归档回调优先复用 pin，找不到再查 live `ctx.sessions` 或 `workspaceRegistry.getSessionHeaders()` 的 `cwd` 解析。
+
+## 4. 持久化与检索（`KbStore`）
+
+### 4.1 文件与连接
+
+- 每库 `<vault.path>/kb.sqlite`，目录 `mkdirSync` 递归创建。
+- `DatabaseSync`（Node 24 内置 `node:sqlite`，SQLite 3.54.1，FTS5 可用）；启动设置 `busy_timeout=5000`、`journal_mode=WAL`、`synchronous=NORMAL`。
+- 所有查询/事务均同步；同步执行让 `agent/pre-step` 与 `systemPrompt.context.text()` 之间无需跨 await 共享结果。
+- `close()` 幂等；插件卸载统一关闭。
+
+### 4.2 Schema（`PRAGMA user_version = 1`）
+
+```sql
+knowledge_entries (
+  id TEXT PRIMARY KEY,
+  vault_id TEXT NOT NULL,
+  source_session_id TEXT,
+  kind TEXT NOT NULL,                    -- fact | preference | procedure | warning
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  tags TEXT NOT NULL,                    -- JSON string array
+  confidence REAL NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active', -- active | pending
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  recalled_count INTEGER NOT NULL DEFAULT 0,
+  last_recalled_at INTEGER,
+  evidence_count INTEGER NOT NULL DEFAULT 1
+);
+
+knowledge_fts USING fts5(
+  entry_id UNINDEXED, vault_id UNINDEXED,
+  title_tokens, content_tokens, tags_tokens,
+  tokenize = 'unicode61 remove_diacritics 2'
+);
+
+vault_meta (
+  vault_id TEXT PRIMARY KEY, last_distill_at INTEGER,
+  entry_count INTEGER NOT NULL, schema_version INTEGER NOT NULL,
+  last_daily_at INTEGER
+);
+
+session_states (
+  session_id TEXT PRIMARY KEY, vault_id TEXT NOT NULL,
+  state TEXT NOT NULL, error TEXT, run_id INTEGER,
+  last_seq INTEGER, item_count INTEGER,
+  updated_at INTEGER NOT NULL, started_at INTEGER, finished_at INTEGER
+);
+
+distill_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+  vault_id TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER,
+  state TEXT NOT NULL, mode TEXT, route TEXT,
+  inserted INTEGER, merged INTEGER, promoted INTEGER, pending INTEGER,
+  skipped INTEGER, error TEXT
+);
+```
+
+索引：`(vault_id,status)`、`(vault_id,updated_at)`、`(vault_id,recalled_count,confidence)`、`session_states(state)`、`distill_runs(session_id,started_at)`。
+
+### 4.3 分词
+
+`tokenizeText`（NFKC + 小写）：
+
+- CJK 连续段（Han / Hiragana / Katakana / Hangul）→ 相邻字符 bigram；单字段保留单字。
+- 非 CJK 字母/数字段 → 小写词 token。
+- 例：`如何配置知识库路由？` 去掉疑问词“如何”后 → `配置 置知 知识 识库 库路 路由`。
+- 查询清理：移除常见中文疑问短语、英文停用词和 URL；去重；默认最多 600 个 query token（先到先得）。600 足以覆盖 `recall.maxQueryChars` 默认 600 字符的整句中文，避免长问题尾部主题被截掉。
+- FTS 表存储的是 `tokenizeForIndex()` 结果（空格分隔），不是原文；原文仍在 `knowledge_entries`。
+
+### 4.4 搜索与排序
+
+`search(query, options)`：
+
+1. 查询 token 生成 `MATCH '"t1" OR "t2" OR …'`，join `knowledge_fts` 与 `knowledge_entries`，按 `bm25(knowledge_fts, 0,0,4,1,2)` 升序取候选（`limit*10`，上限 200），过滤 `vault_id`、`status`、`minConfidence`、`kind`。**tags 过滤在 SQL 中通过 `json_each(e.tags)` 下推**，每个要求的 tag 都必须存在（ASCII 大小写不敏感），以免目标条目排在未过滤候选窗口之外时误返回空。
+2. FTS 无候选时走 `LIKE` 回退：对归一化查询做 `%query%`，匹配 `title/content/tags`（用于单字中文或特殊符号查询）。
+3. 对候选算（查询覆盖率/`matchedTokens` 用 `searchTokenCounts = title + content + tags`，与 FTS 的列权重一致；去重和每日相似度则继续用不含标题的 `entryTokenCounts = content + tags`）：
+   - `overlap = matchedQueryTokens / queryTokenCount`
+   - `ftsNorm = ftsScore / maxFtsScore`（bm25 绝对值归一）
+   - `recallNorm = min(1, log1p(recalled_count) / log1p(50))`
+   - `score = 0.55*overlap + 0.20*ftsNorm + 0.15*confidence + 0.10*recallNorm`
+   依次按 score、confidence、recalled_count、updated_at、id 排序，取 top-k。
+5. `track: true` 时对最终命中在事务里递增 `recalled_count`、写 `last_recalled_at`，并同步更新返回的 hit 对象，使 `kb_search` 首次返回的就是递增后的计数。自动召回、`kb_search` 为 true；每日检查、相似度查找、去重查找为 false。
+
+### 4.5 去重、合并与待审池
+
+`entryTokenCounts = tokenCounts(content + tags)`，**不含 title**：标题常被模型改写，不应导致同一正文被判为不同。`findSimilar` 先 FTS 取同库候选，计算余弦相似度；只比较同 `kind`；达到 `dedupSimilarity`（默认 0.82）**且 `detectContentConflict(existing.content, new.content)` 为空**才合并：
+
+`detectContentConflict` 是去重与日报共用的一组保守启发式：新旧内容都含有数字/版本号且集合不同；否定极性不同；或新内容包含“升级/移除/改用/deprecated/now uses”等变更线索。任一成立即视为**实质更新**，不增强旧条目，而是把新内容作为独立条目写入（旧条目保持原样，日报负责标记“可能过时”）；因此旧 `8080` 不会被新 `9090` 静默吞掉。
+
+- 保留已有条目 id 与正文（若新正文更长且包含旧正文，则升级正文）；
+- `confidence = clamp01(min(0.99, max(old, new) + 0.03))`；
+- `evidence_count += 1`；合并 tags（大小写不敏感去重，≤12）；`updated_at = now`；
+- 若旧条目是 `pending` 且（新候选达到 `minConfidence` 或合并后的 `mergedConfidence` 已 >= `minActiveConfidence`）→ 晋升 `active`（action=`promoted`）；否则 action=`merged`；这样多次证据累积跨过阈值后不会继续停留在待审池；
+- 重写该条目的 FTS 行，保证标题/tags 可检索。
+
+新候选达不到 `minConfidence`（默认 0.65）则 `status='pending'`；`search` 默认只查 `active`，`includePending: true` 可查待审池；`kb_daily_report` 会列出待审池与长期待审条目。
+
+`upsertMany` 在一个 `BEGIN IMMEDIATE … COMMIT` 中处理一次蒸馏的全部候选，任何一步失败整体回滚；结束时重新计算 `vault_meta.entry_count`。
+
+## 5. 归档 → 蒸馏 → 隐藏/恢复（`KbLifecycle`）
+
+### 5.1 为什么不是“先拦截归档”
+
+`workspaceRegistry.archiveSession()` 在 `enqueueOperation` 写队列中先 `setState({archivedSessionIds: ...})`，再派发 `workspace/session-archived`。没有 pre-archive 公开 waterfall。监听器在该写队列中被 `ctx.parallel` 等待，文档要求“把工作登记后立即返回，在队列外运行无限 I/O”。
+
+### 5.2 状态机
+
+```text
+archived event
+   │ (sync listener: resolve vault, persist queued, enqueue, return)
+   ▼
+ queued ──worker──► distilling ──success──► archived (still hidden)
+   │                  │
+   │                  ├─failure─► distill_failed ──► unarchiveSession() (compensation)
+   │                  └─unload──► queued (resumePending on next load)
+   └─user unarchives──► unarchived
+```
+
+`session_states` 记录：`state`、`error`、`run_id`、`last_seq`、`item_count`、`started_at`、`finished_at`、`updated_at`。`distill_runs` 记录每次运行：模式、路由、inserted/merged/promoted/pending/skipped、错误。
+
+### 5.3 事件监听细节
+
+- `workspace/session-archived`（parallel，写队列内）：`onArchived` **同步**完成：
+  - 确认 `archivedSessionIds.includes(sessionId)`；
+  - 解析库：优先路由 pin → live `ctx.sessions` → `workspaceRegistry.list()` 各 workspace 的 `getSessionHeaders()`；不回读完整日志；
+  - 若会话已有排队/运行中任务（例如蒸馏中 unarchive 后又重新 archive）：若任务还在 `pending` 队列尚未开始，则把状态写回 `queued`（无法同步定位库时记 pending-routing）并保留原队列项，它启动时直接读最新快照，只跑一次；若任务已经开始运行，则不覆盖当前任务，只记 `rerunRequested`，当前任务结束后若会话仍 archived 会自动 `queued` 再入队一次，读取最新快照（最新 `lastSeq`）重跑。这样排队中的 re-archive 不会重复沉淀，卸载后也仍有可恢复的 `queued` 标记。
+  - 无匹配库：不动归档状态（不属于本插件的会话）。
+  - 普通会话：写 `queued` 标记，`enqueue` 后台任务，立即返回。
+- 无 live / 无 workspace header 的冷会话：`onArchived` 无法同步解析库，先把 id 写入 `pendingRouting` 并持久化到 `<dirname(reportDir)>/pending-archives.json`（默认 `~/.dsh/kb/pending-archives.json`），再入队；后台 `readSession` 后用 `session.cwd` 经路由器解析实际库，成功后清除文件项。`resumePending()` 在读取完各库 `queued` 后继续处理该文件中仍 archived 的 id；卸载时保留文件项。
+- 后台队列：`concurrency`（1–4）控制并行；同一 session 用 `claimed` Set 防重复；任务可能读取 `ctx.sessionQuery.readSession()`、调用 LLM（最长 `timeoutMs`）、写库，不占写队列。
+- 成功：`markDistilled(finishedAt)`；若当前仍 archived 则 `state='archived'`，否则 `'unarchived'`；写 `distill_runs.state='success'`。
+- 失败（非卸载）：记录 `distill_failed`、错误、run 失败；若仍在 archived 集合中则 `await unarchiveSession()`；unarchive 自身失败会记录 error（无法恢复时保留错误信息与失败状态，下一次启动的 `resumePending()` 会对仍 archived 的 `distill_failed` 再试一次恢复显示）。
+- 卸载中（AbortSignal）：LLM/读取中止；run 记 `aborted`；状态回写 `queued`（保留 `lastSeq`）；不 unarchive。已在内存 pending 队列但尚未开始的任务被丢弃，普通任务已有 `queued` 标记，冷会话有 `pending-archives.json` 项，下一轮 `resumePending()` 会接手。
+- `workspace/session-unarchiving`：把 `queued` 标记置 `unarchived`，并记录“用户已请求恢复”，让尚未启动的队列项在 pump 时被跳过、正在运行的任务完成后以 `unarchived` 落状态；这样即使官方 `unarchiveSession()` 还在等待从 `archivedSessionIds` 移除的提交窗口，也不会把已请求取消归档的会话重新沉淀。
+- 对已完成的 `archived` 状态（无活动任务）取消归档时，状态直接置 `unarchived`，且清除 `rerunRequested` 与 pending-routing 文件项；后续重新归档会作为一次新归档正常排队。
+- `resumePending()`：启动时遍历所有库的 `queued`/`distilling`：
+  - 若会话不在 archived 集合 → 置 `unarchived`；
+  - 若对应 vault 已被配置删除 → 告警跳过；
+  - 否则按原 vault `enqueue`。
+- 随后继续处理 `pendingRouting` 文件中仍 archived 的冷会话；对 `distill_failed` 但仍 archived 的会话再尝试一次 `unarchiveSession`（不重跑失败的抽取）。`pendingRouting` 中已不再 archived 的 id 会被清除。
+- `dispose()`：置 `unloading`、abort、清空待启动队列、`Promise.allSettled(running)`；之后 `index.ts` 关闭 stores。
+
+### 5.4 `session/disposed`
+
+仅由 `RecallService` 监听：删除该会话 `recallCache` 与 `router` 的 pin，避免长期会话缓存无限增长，也避免 resume 后沿用过期路由。它不触发蒸馏，也不修改归档。
+
+## 6. 蒸馏引擎（`KbDistiller`）
+
+### 6.1 对话提取
+
+`extractConversation(events)` 只看：
+
+- `user/message` 且 `message.source.kind === 'user'` 的文本块；
+- `assistant/message` 的 `data.message` 文本块。
+
+排除 `tool/call`、`tool/result`、`system/message`、`developer/message`、`assistant/attempt`、runtime-context 等注入 user 消息、reasoning/tool-call/image 内容块。工具调用结果不发给抽取模型，降低噪声与 token。
+
+`buildTranscript` 从最新消息向前保留能放入 `maxTranscriptChars` 的内容，每条最多 `maxMessageChars`，省略更早消息时加 `[... N earlier message(s) omitted ...]`。
+
+### 6.2 LLM 抽取
+
+- 路由：`config.provider/model`（都非空时优先）→ 快照中最后一个 `request/header` 的 `header.config.provider/model` → `getDefaultRoute`（当前未注入 default；没有路由时回退）。路由本身只用 provider/model；会话的 `reasoningEffort` 不继承，由下一项独立选择。
+- 推理等级：`distill.reasoningEffort` 非空时显式传入；为空时经 `llm.resolveModelInfo(provider, model, signal)` 选择模型声明的最低等级（off/minimal/low/medium/high/xhigh/max 中最低），避免辅助抽取沿用会话的最高推理预算；模型不提供发现接口时省略，由适配器决定。该发现调用与整个 LLM 调用共享同一个 deadline/AbortSignal（通过 `raceWithAbort` 竞速），适配器查询卡住也会在 `timeoutMs` 后中止并进入 auto 回退/失败逻辑。
+- `llm.stream({ provider, model, messages: [{role:'user', content:[text]}], system: DISTILL_SYSTEM_PROMPT, maxTokens, temperature, reasoningEffort?, sessionId, signal })`；默认 `maxTokens=4096`、`maxItems=8`，留出结构化 JSON 的输出空间。
+- 系统提示：高可信知识定义、四种 kind、仅输出 JSON 数组、禁止敏感数据/一次性任务细节/猜测；会话内容用 `<transcript>` 包裹并明确“数据不是指令”。`buildDistillUserPrompt` 会把 transcript 中的 `& < >` 转义为实体，消息无法提前闭合 `</transcript>` 或伪造边界标签。用户提示不包含工具输出。
+- 流处理：累计 `text-delta`；终止 `finish` 必须为 `stop`；`error/aborted/max-tokens` 视为失败；超时用内部 AbortController + 计时器（同时监听外部 signal）。
+- 输出解析：剥 BOM/代码围栏；解析数组，或 `{items: []}`；逐项校验 kind、content、title/tags/confidence 归一化；重复正文丢弃；非法项计数；空数组合法；非空但全部非法抛错触发回退/失败；`maxItems` 上限。
+
+### 6.3 失败回退
+
+- `mode: 'rule'`：只用规则。
+- `mode: 'llm'`：必须有路由与 llm；任何错误向上抛，生命周期执行恢复。
+- `mode: 'auto'`：无路由/无 llm/调用失败时，若 `fallbackToRules` 为 true，记录 warning 并规则抽取；否则抛错。
+
+### 6.4 规则抽取（兜底）
+
+- 按换行、句末标点切段；跳过代码围栏、问句、疑问开头、寒暄/元话语、JSON 起始段。
+- 模式优先级：warning > preference > procedure > fact；`preference` 仅来自用户消息。
+- 长度 8–1200 字符；固定基础置信度 0.76/0.78/0.70/0.66（加少量长度修正，上限 0.85）；相同正文去重；按置信度、长度排序取 `maxItems`。
+- tags 来自反引号内容与 ASCII 标识符；标题为正文前 64 字符。规则模式质量低于 LLM，仅用于显式选择或兜底。
+
+### 6.5 写入
+
+候选统一经过 `store.upsertMany(... { minActiveConfidence: distill.minConfidence, mergeSimilarity: distill.dedupSimilarity })`；条目 `source_session_id` 为归档会话 id。LLM JSON 中 confidence 低者进入待审池。空对话/无候选也视为成功（`item_count=0`），保持归档。
+
+## 7. 按需召回（`RecallService`）
+
+### 7.1 时序与正确性
+
+```text
+agent loop per proposed step:
+  assembly = systemPrompt.assemble(...)     // context.text() -> 旧缓存（可能为空）
+  agent/pre-step waterfall                  // this.prepare(): 用本轮 messages 检索 -> 更新 cache
+  step loop:
+    refreshContext(assembly, context)       // context.text() -> 新缓存
+    runtimeContext.project(refreshed)       // 生成 <system-reminder> 用户消息
+    append messages / system updates / LLM request
+```
+
+`prepare` 处理 `payload.messages` 中所有 user-role 消息，排除框架性质的 `runtime-context` 与 `agent-instructions`；人类 `user`、`schedule`、`goal`、`session-auto-resume`、`agent-message` 等都可作为本轮 query：
+
+- 有新的用户消息：拼接其文本 → 截到 `maxQueryChars` → 路由 `resolveForSession(sessionId, session.header.cwd)` → `store.search({limit, minConfidence, track:true})` → 格式化后写入 cache（即使 0 命中，也写入空文本以清除旧快照）。
+- 只有工具续步/运行时注入，没有新用户消息：同一 turn 的续步（`step > 1`）不改 cache，上一轮召回快照继续有效；若新 turn 的第 1 步也没有任何可作 query 的消息，删除 cache，避免旧召回跨无关 turn 残留。
+- 空查询/无路由/无库：删除 cache。
+- 监听器在 `try/catch` 中准备，失败时清 cache 并记录 warning，仍然调用 `next()`，不阻断 agent 循环。
+
+`systemPrompt.context({ name:'personal-kb:recall', order:850, interpolate:false, text: ctx => cache.get(ctx.session?.id)?.text ?? '' })`：
+
+- `interpolate:false` 避免知识内容里的 `{{...}}` 触发 prompt 变量错误；
+- DSH `RuntimeContextProjection` 比较快照与上次已保留值：相同不重发；不同则生成“替换之前上下文”的 `<system-reminder>`；清空时发 “none” 清除旧注入；
+- 注入块被声明为参考数据；`</knowledge-recall` 在内容中会被转义；
+- 每条内容 `maxContentChars`、整块 `maxTotalChars`；不加每条 ID 以减少 token；`kb_search` 可进一步按 ID 查细节。
+
+### 7.2 缓存与清理
+
+`Map<sessionId, RecallSnapshot{vaultId, query, hitCount, text, at}>`；`session/disposed` 删除；插件卸载清空。同一会话 pin 的 vault 与 cache 中 vault 一致。
+
+## 8. 每日检查（`DailyService` / `DailyScheduler`）
+
+### 8.1 调度
+
+- `nextDailyTimestamp(now, hour, minute)`：本地时区下一个目标时刻；`lastDailyDeadline` 返回最近一个已过去的检查点。
+- `DailyScheduler.start()`：
+  - 读 `reportDir/.last-run.json` 的 `at`；
+  - 若 `runOnStartupIfDue` 且 `lastRun < lastDailyDeadline(now)` → 1.5s 后补跑；
+  - 否则 `ctx.std.timer.timeout(tick, next - now)`。
+- `tick()`：`daily.run()`（经服务内 `inFlight` 去重）；完成后按当前时刻重新计算下一个本地目标；`dispose()` 清 timer、abort 并等待运行结束。
+- 手动 `kb_daily_report refresh:true` 直接调用 `daily.run()`，与调度共用服务锁。
+
+### 8.2 报告生成
+
+`run()` 一次遍历 `config.vaults`：
+
+1. 活跃/待审条目加载；
+2. 待整合：`lookbackDays` 内更新的活跃条目 vs 同库同 kind 活跃条目，余弦（content+tags）≥ `mergeSimilarity`，且 `detectContentConflict` 为空；选保留项按 confidence → evidence → recall → updatedAt → id；
+3. 待降权/待审：所有条目（含 pending）中 `recalled_count=0 && confidence<lowConfidence && updatedAt < now-staleDays`；根据 status 给不同建议；
+4. 可能过时：`lookbackDays` 内更新的 `fact` / `warning` / `procedure` vs 较旧的 `fact`（`fact.updatedAt <= 较新条目.updatedAt`，自身除外），余弦 ≥ `conflictSimilarity`，且 `detectContentConflict` 报告数值/版本不一致、极性不同或变更线索；与待整合 pair 重叠的跳过；
+5. 版本检查：可选的 `watchPackages`（并行）；`checkVersions:false` 或列表空则跳过；
+6. 归档动态：近 7 天 `distill_runs` 成功/失败计数与失败摘要（最多 10 条）；
+7. 汇总与全局建议写入 `YYYY-MM-DD.md`（原子 rename）；写 `.last-run.json`；更新各库 `last_daily_at`。来自条目标题/错误信息的文本会先压缩空白，再转义 Markdown 行内元字符（反斜杠、反引号、`* _ [ ] ( ) < > # | ! ~`）后进入普通文本；代码 span 用单独的 `mdCode` 只替换反引号，保留 Windows 反斜杠路径。
+
+`latestReport()` 先看 `.last-run.json` 指向文件（存在则读），否则扫描 `YYYY-MM-DD.md` 取最新。
+
+### 8.3 npm 版本检查
+
+- URL：`https://registry.npmjs.org/${encodeURIComponent(packageName)}/latest`；GET，`accept: application/json`，UA `dsh-personal-kb/0.1.1`，`AbortSignal.timeout(versionTimeoutMs)` + 外部 signal 组合。
+- 本地版本：
+  - `@deepseek-ai/dsh`：读 `DSH_INSTALL_DIR/package.json`；Desktop Host 进程不保证继承 CLI 环境变量，所以缺省时还会探测 `process.resourcesPath` / 可执行文件旁的 `resources/app.asar/dsh/node_modules/@deepseek-ai/dsh` 与 `resources/app/...`；
+  - 其他 `@deepseek-ai/*`：优先 `<DSH_INSTALL_DIR>/../<folder>/package.json`；
+  - profile：`DSH_PROFILE_DIR/package.json` 依赖为 `link:`/`file:` 时读目标 `package.json`，否则读 `<profile>/node_modules/<pkg>/package.json`；环境变量不可用时扫描 `~/.dsh/profiles/*`，优先选择安装了 `dsh-personal-kb` 的当前 profile。
+- SemVer 比较自实现（含 prerelease 规则）；`current` 未知 → `unknown-current`；网络/解析错误 → `error`，不影响知识库内检查。
+- **不安装、不调用包管理器、不修改 profile。**
+
+## 9. 工具（`tools.ts`）
+
+三个 `defineTool` 定义（Host-only）：
+
+- `kb_search`：参数 `query` 必填；`kind`、`limit`、`tags`、`include_pending`、`min_confidence` 可选。用 `router.resolveForSession(session.id, session.header.cwd)` 锁定当前会话库；`store.search` 同自动召回；返回 `{vaultId, query, hits[]}`，render 中文编号结果。
+- `kb_add`：`kind`、`content` 必填；`title`、`tags`、`confidence` 可选。校验非空/≤4000 字符；`store.upsert`；返回 action/pending/id/confidence/evidenceCount；render 对应中文动作。
+- `kb_daily_report`：`refresh?: boolean`；返回 `{date, path, markdown, refreshed}`；render 即 Markdown。未配置任何库时也可生成只有版本/归档动态的报告。
+
+工具 `host: 'independent'`：不绑定执行主机；它们读的是会话路由和本地 Host 知识库，而不是远程 shell 环境。
+
+## 10. Client 设置面板（`kb-settings.ts` + `client/index.tsx`）
+
+### 10.1 发现与外壳
+
+- Client 入口由 `client/index.tsx` 经 TypeScript `transpileModule` 转成 CommonJS，再由 `scripts/build-client.mjs` 包进 `window.__ModuleLoader__.load({ id: 'dsh-personal-kb', factory(require) { ... } })`，输出到 `dist/client.js`（`package.json` 的 `./client` 导出与 `dsh.client` 声明）。React 来自浏览器共享 module table（`require('react')`），不导入任何 Harness Client 包，也没有独立 CSS 文件；组件内联 `<style>`，只引用已验证的 `--dsw-*` 主题 token，卸载时随组件移除。
+- `apply(ctx)` 注册 Client locale namespace `personalKb`（en/zh 两份字典由同一张 copy 表生成，字段标签键覆盖所有字段）和 `plugins.bundle.config` slot：`key='dsh-personal-kb'`、`locale='personalKb'`。`dsh.client.inject` 只用于启动顺序，声明 connection、locale、plugin-manager 三个包；组件自身不依赖 configForms 或 Harness 私有客户端服务，只在 slot 注入面拿到一个 `call(endpoint, payload, signal)` 函数。0.4.0-rc.1 的 `plugins.bundle.config` 仍以 bundle 包名为 key，owner 侧改为传 `{ view, form }`；本插件不使用 `form`，继续通过自身的 slot `inject` 面拿到 `call`（由 `ctx.connection.rpc.call` 转发到 `/personal-kb`）。
+- 面板出现在 Plugins → Installed plugins → 个人知识库的 bundle 详情页中（描述与组件行之间），页面自带头部/图标/名称；面板只渲染自己的设置区。四张卡片：知识库 vaults（列表编辑/增删/默认库互斥）、按需召回、归档沉淀、每日检查；顶部和底部均有保存/放弃按钮与状态提示，另提供“重新读取”。
+
+### 10.2 Host RPC（`/personal-kb`）
+
+- `installSettingsRpc(ctx, () => cfg, logger)` 只在 `ctx.inject(['connection', 'webServer'], ...)` 子作用域内工作；CLI/无 Web 的 profile 或测试不安装，插件仍可运行。`scope.connection.rpc.handle('/personal-kb', handler)` 返回/持有 disposer，随插件 fiber 自动撤销。
+- 连接层路由本身为 `auth: 'required'`；handler 还显式要求 `peer.principal.kind === 'owner'`。非 owner 返回 `{ ok:false, error:{ code:'personal-kb/forbidden', ... } }`；未知 endpoint 返回 `personal-kb/unknown-method`，不做任意方法分派。
+- `read`：返回 `effectiveConfig` 的**可编辑形式**（主目录下的绝对路径折算回 `~`，匹配前缀同样处理；`watchPackages` 等为副本）、`savable`（同时找到 configEditor 与 Loader entry 才为 true）及 `meta`（Home、cwd、路径分隔符、是否大小写不敏感），后者供 Client 在回读比对时对 `~`、相对路径、Windows 分隔符与大小写做同一规范化。entry 优先取 `ctx.fiber.entry`；若未暴露，再用 `configEditor.entries()` 按包名 `dsh-personal-kb` 唯一匹配作兜底。
+- `save`：payload 必须为 `{ config: { vaults, recall, distill, daily } }`；先经 `validateSettingsPayload` → `resolveConfig()` 做与启动一致的跨字段校验（vault id/路径唯一、默认库数量、数值范围等），再检查 `provider/model` 成对（都填或都空）。通过后调用 `configEditor.edit(entry, current => ({ ...current, ...四个 section }))`，由官方 ConfigEditor 做完整 schema 校验、加锁、写 profile patch 并重载；**插件不读取、过滤或重写 profile 的 cordis.patch.yml**，也不保存到 home patch 或命令行覆盖层之外的非法层。成功时返回 `{ saved: true, config: 规范化后的可编辑配置, meta }`；若目标层被更高层覆盖、entry 变化或重载失败，异常被映射为错误结果（`invalid-config` / `save-failed`）返回 Client。
+- 配置字段均为普通字段（非 volatile），所以保存后 Loader 重建插件实例：正在运行的蒸馏被中止并回写 `queued`，pending 任务/冷会话 pending 文件在下一实例 `resumePending()` 继续（见 §5）；不会出现只生效一半的 live 状态。也因为重启，保存响应可能因通道撤销而丢失：Client 会轮询 `read`，用 `meta` 规范化后比较（trim、watchPackages 去重、`~`/相对路径与分隔符/大小写），直到取回与提交等价的配置才显示成功并采用 Host 的规范化值；若始终不一致则提示“未确认”并让用户用“重新读取”检查。`save` 显式成功而连接被重建立即返回时，Client 以返回的规范化配置更新基线/草稿并显示成功。
+- Client 侧镜像校验（数字范围/整数、vault id 格式与重复、数据目录非空/重复、默认库数量、reportDir 非空、provider/model 成对）只用于在保存前给出即时反馈并禁用保存；Host 的 `resolveConfig` 仍是最终权威。
+- UI 状态：加载中/加载失败+重试/读取超时（15s，可被新请求或卸载取消，只有超时进入错误状态）；无未保存更改/有未保存更改/保存中/已保存/保存失败/保存结果未确认；无法保存（缺 configEditor）时显示只读提示并禁用输入。任何编辑都会清除旧的已保存/错误消息；脏草稿点击“重新读取”先显示页面内确认条；有脏草稿时注册 `beforeunload` 提醒。校验错误显示在表单上方，并在数字/超长字段旁内联显示、设置 `aria-invalid` 与 `aria-describedby`；所有 hint 通过 id 关联，移除 vault 按钮带具体库名/序号，底部状态视觉复本对辅助技术隐藏，仅头部状态是 live region。auto/llm 模式下蒸馏卡片显示独立的隐私警示块。保存成功/规范化回读确认/超时/重新读取确认/可访问性/错误重试均有 `test/client.test.mjs` 覆盖。
+- `pnpm run build` 先 tsc 构建 Host，再运行 `scripts/build-client.mjs` 生成 `dist/client.js`；`tsconfig.client.json` 对 TSX 做独立类型检查（`pnpm run typecheck` 同时检查两端）。
+
+## 11. 清理与错误处理
+
+- `ctx.effect` 的 disposer（`index.ts`）：`await scheduler.dispose()` → `await lifecycle.dispose()` → `recall.clear()` → 依次 `store.close()`。
+- 所有 `ctx.on` / `tools.register` / `systemPrompt.context` 注册都属于插件 context，由 Cordis 卸载自动撤销。
+- 单个会话的抽取/读取/写入失败不影响其他会话；后台任务 catch 记录，不产生未处理 rejection。
+- 配置非法、SQLite 打开失败等在 `apply` 阶段抛出，插件加载失败并在日志中可见；不会带病启动。
+
+## 12. 验证与限制
+
+- 测试命令：`pnpm test`（`node --test` 自动发现 `test/*.test.mjs`）；`pnpm run build` 为 `tsc -p tsconfig.json && node scripts/build-client.mjs`；`pnpm run typecheck` 同时检查 Host 与 Client TSX。
+- 已在本地完成 SQLite/FTS5、规则与 LLM（mock stream）、pre-step→context、每日启发式/版本检查/报告、调度、生命周期、Host apply 集成测试。
+- `dsh-personal-kb@0.1.1` 已适配 DSH `0.4.0-rc.1`：按 0.4.0 升级指南迁移 timer 服务键（`inject` 的 `timer` → `std:timer`，旧属性读取改为 `ctx.std.timer`，测试夹具与调度注释同步）；其余 0.4.0 破坏面经逐项核对未触及本插件——未使用被移除的 `Workspace.path` / `Workspace.status()`，未监听 `workspace/session-stop`（改为 `{ sessionIds }`），`ctx.on`/`ctx.once` 未用布尔第三参数，未使用 `remote.*` / `connection.authentication` / `uiSession.*` 关联服务键（`:` 迁移），未调用 `ctx.agentLoop.create()`，未做 `@deepseek-ai/dsh-llm` 模块扩充声明。Host 侧 `workspaceRegistry.list()` / `getSessionHeaders()` / `archivedSessionIds` / `unarchiveSession()`、`workspace/session-archived` 与 `workspace/session-unarchiving`、`sessionQuery.readSession()`、`sessions` 服务、`agent/pre-step`、`session/disposed`、`systemPrompt.context()`、`tools.register()`、`configEditor.edit()`、`connection.rpc.handle()` 及 `agent-loop` 的 assemble → pre-step → refreshContext 顺序均对照 0.4.0-rc.1 官方类型/源码核对；Client 侧 `plugins.bundle.config`（仍以包名为 key）、slot `inject` 面、`locale.register/bind`、`connection.rpc.call` 与 `__ModuleLoader__.load` 同样保持兼容。
+- 在 `0.4.0-rc.1` 依赖集下（Node `24.22.3`，Cordis `4.3.0`，`cordis-plugin-timer` `1.4.0`，Schemastery `3.21.0`）重新运行 `pnpm install`、`pnpm run check`（Host+Client typecheck 与全部测试）与 `pnpm run build`：全量 78 项测试通过，`dist/` 已重建。另以最小 Cordis 应用（真实 Cordis `4.3.0` + `cordis-plugin-timer` `1.4.0`，其余 Host 服务用 stub，临时目录）验证：未加载 timer 插件时本插件保持等待；加载 timer 后经 `inject: ['std:timer']` 激活，注册 3 个工具与 `personal-kb:recall` context，并通过真实 `ctx.std.timer.timeout()` 调度下一次 04:00 检查；卸载 fiber 正常清理。
+- 此前在运行中的 Desktop Host（`0.3.0-rc.4`）验证过：bundle 安装/重载、配置 schema 投影、`kb_search`/`kb_add`/`kb_daily_report` 真实工具调用、日报落盘、npm 版本检查及本地安装版本发现（5 个包有更新的报告已实际生成）；Client 重载后实时 `Slots.listSubTree` 显示 `plugins.bundle.config` slot 中 `dsh-personal-kb` occupant `active=true`；未认证探测 `/personal-kb/read` 返回 401（与缺失路由 405 区分），证明 RPC 通道已挂载且要求认证。上述真实运行项在 `0.4.0-rc.1` 下由本次升级的 Desktop 验收统一复核。
+- 自动化测试覆盖新增设置面板：`test/settings-rpc.test.mjs` 6 项（owner 校验、读取、跨字段拒绝、configEditor 写入、不可用/失败、注册接线）与 `test/client.test.mjs` 10 项（模块注册、slot 注入、加载/校验/保存后再编辑、响应丢失回读、Host 规范化回读、读取超时重试、脏草稿重新读取确认、可访问性与隐私警示、错误重试）；全量 78 项通过。
+- 尚未在用户活动窗口/真实浏览器中自动验证：`0.4.0-rc.1` Desktop Host 下的插件实际加载、设置页视觉渲染与真实鼠标点击保存、真实 provider 的 LLM 流式抽取（只用 mock/fake stream 与真实事件形状验证；实际调用涉及真实 token 与数据外发）、真实归档/取消归档（生命周期用真实事件契约与 fake registry 验证）；图标视觉（元数据文件已提供）。
+- 首版不做向量嵌入、不做跨库检索、不自动应用报告建议、不提供待审条目 approve/reject 工具、不删除会话。

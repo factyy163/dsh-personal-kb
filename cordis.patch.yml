@@ -1,0 +1,33 @@
+# dsh-personal-kb bundle patch.
+# Vault paths and workspace prefixes use `~` for the user's home directory.
+# The longest matching prefix wins; `general` is the fallback for other projects.
+- insert:
+    - id: personal-kb
+      name: dsh-personal-kb
+      config:
+        vaults:
+          - id: dsh
+            path: "~/.dsh/kb/dsh"
+            match:
+              - "~/Documents/deepseek-harness"
+            default: false
+          - id: general
+            path: "~/.dsh/kb/general"
+            match: []
+            default: true
+        recall:
+          enabled: true
+          limit: 5
+        distill:
+          mode: auto
+        daily:
+          enabled: true
+          hour: 4
+          minute: 0
+          watchPackages:
+            - "@deepseek-ai/dsh"
+            - "dsh-better-sidebar"
+            - "dsh-cost-meter"
+            - "dsh-ops"
+            - "dshmarket"
+            - "dsh-theme-paper-warm"
