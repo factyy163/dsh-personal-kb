@@ -8,6 +8,10 @@ import {
   SETTINGS_RPC_MODELS,
   SETTINGS_RPC_READ,
   SETTINGS_RPC_SAVE,
+  SETTINGS_RPC_VAULT_ENTRY_DELETE,
+  SETTINGS_RPC_VAULT_ENTRY_UPDATE,
+  SETTINGS_RPC_VAULT_EXPORT,
+  SETTINGS_RPC_VAULT_READ,
   SETTINGS_RPC_WORKSPACE_READ,
   SETTINGS_RPC_WORKSPACE_SAVE,
   createSettingsRpcHandler,
@@ -17,6 +21,7 @@ import {
   validateSettingsPayload,
 } from '../dist/kb-settings.js'
 import { resolveConfig } from '../dist/config.js'
+import { VaultSummaryError } from '../dist/kb-summary.js'
 import { createWorkspaceVaultAdapter, WorkspaceVaultStore } from '../dist/kb-workspace-routes.js'
 
 const OWNER = { principal: { kind: 'owner' } }
@@ -426,4 +431,128 @@ test('workspace routing RPC reads and persists assignments through the host adap
   const unavailableRead = await unavailable(SETTINGS_RPC_WORKSPACE_READ, null, signal, OWNER)
   assert.equal(unavailableRead.ok, false)
   assert.equal(unavailableRead.error.code, 'personal-kb/workspace-unavailable')
+})
+
+test('vault viewer RPC reads snapshots, corrects/deletes entries and exports through the inspector', async () => {
+  const calls = []
+  const snapshot = {
+    vaultId: 'work',
+    summaryPath: 'C:/Users/test/.dsh/kb/work/summary.md',
+    summaryDisplayPath: '~/.dsh/kb/work/summary.md',
+    summary: '# 个人知识库：work\n',
+    entries: [{ id: 'entry-1', title: '修正前', content: '内容' }],
+    counts: { total: 1, active: 1, pending: 0, byKind: {} },
+    generatedAt: 1000,
+    lastDistillAt: null,
+    updatedAt: 1000,
+  }
+  const exportResult = {
+    vaultId: 'work',
+    exportedAt: 2000,
+    files: [{ format: 'md', path: 'C:/Users/test/.dsh/kb/work/exports/kb-work.md', displayPath: '~/.dsh/kb/work/exports/kb-work.md', filename: 'kb-work.md', bytes: 10 }],
+  }
+  const inspector = {
+    read(vaultId) { calls.push(['read', vaultId]); return snapshot },
+    updateEntry(vaultId, entryId, patch, expectedUpdatedAt) {
+      calls.push(['update', vaultId, entryId, patch, expectedUpdatedAt])
+      return { ...snapshot, summary: '# updated\n', reason: 'updated' }
+    },
+    deleteEntry(vaultId, entryId) {
+      calls.push(['delete', vaultId, entryId])
+      return { ...snapshot, entries: [], summary: '# deleted\n' }
+    },
+    exportVault(vaultId, format) {
+      calls.push(['export', vaultId, format])
+      return exportResult
+    },
+  }
+  const { handler } = handlerFor(sampleConfig(), { vaultInspector: inspector })
+  const signal = new AbortController().signal
+  const read = await handler(SETTINGS_RPC_VAULT_READ, { vaultId: ' work ' }, signal, OWNER)
+  assert.equal(read.ok, true, JSON.stringify(read))
+  assert.deepEqual(read.value, snapshot)
+  assert.deepEqual(calls[0], ['read', 'work'])
+
+  const update = await handler(SETTINGS_RPC_VAULT_ENTRY_UPDATE, {
+    vaultId: 'work',
+    entryId: 'entry-1',
+    expectedUpdatedAt: 1000,
+    patch: { title: '修正后', status: 'active' },
+  }, signal, OWNER)
+  assert.equal(update.ok, true, JSON.stringify(update))
+  assert.equal(update.value.summary, '# updated\n')
+  assert.deepEqual(calls[1], ['update', 'work', 'entry-1', { title: '修正后', status: 'active' }, 1000])
+
+  const deleted = await handler(SETTINGS_RPC_VAULT_ENTRY_DELETE, { vaultId: 'work', entryId: 'entry-1' }, signal, OWNER)
+  assert.equal(deleted.ok, true, JSON.stringify(deleted))
+  assert.deepEqual(deleted.value.entries, [])
+  assert.deepEqual(calls[2], ['delete', 'work', 'entry-1'])
+
+  const exported = await handler(SETTINGS_RPC_VAULT_EXPORT, { vaultId: 'work' }, signal, OWNER)
+  assert.equal(exported.ok, true, JSON.stringify(exported))
+  assert.deepEqual(exported.value, exportResult)
+  assert.deepEqual(calls[3], ['export', 'work', 'all'])
+  const exportedMd = await handler(SETTINGS_RPC_VAULT_EXPORT, { vaultId: 'work', format: 'md' }, signal, OWNER)
+  assert.equal(exportedMd.ok, true)
+  assert.deepEqual(calls[4], ['export', 'work', 'md'])
+
+  // Owner-only channel and strict payload validation.
+  const guest = await handler(SETTINGS_RPC_VAULT_READ, { vaultId: 'work' }, signal, GUEST)
+  assert.equal(guest.ok, false)
+  assert.equal(guest.error.code, 'personal-kb/forbidden')
+  for (const invalid of [null, {}, { vaultId: '' }, { vaultId: 3 }]) {
+    const result = await handler(SETTINGS_RPC_VAULT_READ, invalid, signal, OWNER)
+    assert.equal(result.ok, false)
+    assert.equal(result.error.code, 'personal-kb/invalid-vault-payload')
+  }
+  const badUpdate = await handler(SETTINGS_RPC_VAULT_ENTRY_UPDATE, { vaultId: 'work', entryId: 'entry-1', patch: 'nope' }, signal, OWNER)
+  assert.equal(badUpdate.ok, false)
+  assert.equal(badUpdate.error.code, 'personal-kb/invalid-entry')
+  const badExpected = await handler(SETTINGS_RPC_VAULT_ENTRY_UPDATE, {
+    vaultId: 'work', entryId: 'entry-1', patch: { title: 'x' }, expectedUpdatedAt: 'yesterday',
+  }, signal, OWNER)
+  assert.equal(badExpected.ok, false)
+  assert.equal(badExpected.error.code, 'personal-kb/invalid-entry')
+  const badDelete = await handler(SETTINGS_RPC_VAULT_ENTRY_DELETE, { vaultId: 'work' }, signal, OWNER)
+  assert.equal(badDelete.ok, false)
+  assert.equal(badDelete.error.code, 'personal-kb/invalid-vault-payload')
+  const badFormat = await handler(SETTINGS_RPC_VAULT_EXPORT, { vaultId: 'work', format: 'xml' }, signal, OWNER)
+  assert.equal(badFormat.ok, false)
+  assert.equal(badFormat.error.code, 'personal-kb/invalid-export-format')
+  assert.equal(calls.length, 5, 'invalid payloads never reach the inspector')
+})
+
+test('vault viewer RPC maps inspector errors and unavailable profiles', async () => {
+  const signal = new AbortController().signal
+  const failingInspector = {
+    read() { throw new VaultSummaryError('vault-not-found', 'Unknown vault: missing') },
+    updateEntry(_vaultId, entryId) {
+      if (entryId === 'stale') throw new VaultSummaryError('entry-conflict', 'Entry changed since it was loaded')
+      throw new VaultSummaryError('invalid-entry', 'content must be a string')
+    },
+    deleteEntry() { throw new VaultSummaryError('entry-not-found', 'Knowledge entry not found: gone') },
+    exportVault() { throw new VaultSummaryError('summary-write-failed', 'disk full') },
+  }
+  const { handler } = handlerFor(sampleConfig(), { vaultInspector: failingInspector })
+  const read = await handler(SETTINGS_RPC_VAULT_READ, { vaultId: 'missing' }, signal, OWNER)
+  assert.equal(read.ok, false)
+  assert.equal(read.error.code, 'personal-kb/vault-not-found')
+  const update = await handler(SETTINGS_RPC_VAULT_ENTRY_UPDATE, { vaultId: 'work', entryId: 'x', patch: {} }, signal, OWNER)
+  assert.equal(update.ok, false)
+  assert.equal(update.error.code, 'personal-kb/invalid-entry')
+  const conflict = await handler(SETTINGS_RPC_VAULT_ENTRY_UPDATE, { vaultId: 'work', entryId: 'stale', patch: {}, expectedUpdatedAt: 1 }, signal, OWNER)
+  assert.equal(conflict.ok, false)
+  assert.equal(conflict.error.code, 'personal-kb/entry-conflict')
+  const deleted = await handler(SETTINGS_RPC_VAULT_ENTRY_DELETE, { vaultId: 'work', entryId: 'gone' }, signal, OWNER)
+  assert.equal(deleted.ok, false)
+  assert.equal(deleted.error.code, 'personal-kb/entry-not-found')
+  const exported = await handler(SETTINGS_RPC_VAULT_EXPORT, { vaultId: 'work', format: 'md' }, signal, OWNER)
+  assert.equal(exported.ok, false)
+  assert.equal(exported.error.code, 'personal-kb/summary-write-failed')
+  assert.match(exported.error.message, /disk full/)
+
+  const { handler: unavailable } = handlerFor()
+  const readUnavailable = await unavailable(SETTINGS_RPC_VAULT_READ, { vaultId: 'work' }, signal, OWNER)
+  assert.equal(readUnavailable.ok, false)
+  assert.equal(readUnavailable.error.code, 'personal-kb/vault-unavailable')
 })

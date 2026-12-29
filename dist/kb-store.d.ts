@@ -26,6 +26,19 @@ export interface KnowledgeInput {
     confidence?: number;
     sourceSessionId?: string | null;
 }
+/** User-facing corrections for an existing entry. Only provided fields change. */
+export interface KnowledgeEntryPatch {
+    kind?: EntryKind;
+    title?: string;
+    content?: string;
+    tags?: readonly string[];
+    confidence?: number;
+    status?: EntryStatus;
+}
+/** A correction failed validation before any database write happened. */
+export declare class KbEntryValidationError extends Error {
+    constructor(message: string);
+}
 export interface SearchOptions {
     limit?: number;
     kind?: EntryKind;
@@ -95,6 +108,15 @@ export interface DistillRunRecord {
     skipped: number;
     error: string | null;
 }
+export interface KbStoreOptions {
+    now?: () => number;
+    /**
+     * Called after knowledge entries or vault metadata change. Recall counters
+     * are intentionally not change notifications so summaries do not rewrite on
+     * every search.
+     */
+    onChange?: () => void;
+}
 /**
  * Language-tolerant tokenization used for both FTS indexing and querying.
  * CJK runs become overlapping bigrams (so Chinese needs no dictionary or
@@ -143,11 +165,10 @@ export declare class KbStore {
     readonly filePath: string;
     private readonly db;
     private readonly now;
+    private readonly onChange;
     private closed;
     private adoptedVaultIdValue;
-    constructor(vaultId: string, filePath: string, options?: {
-        now?: () => number;
-    });
+    constructor(vaultId: string, filePath: string, options?: KbStoreOptions);
     private migrate;
     /**
      * A vault's data directory is its stable identity in practice: users may
@@ -161,6 +182,8 @@ export declare class KbStore {
     /** Previous vault id adopted from the database when the configured name changed. */
     get adoptedVaultId(): string | undefined;
     private assertOpen;
+    /** Keep change observers (such as the summary writer) from breaking a committed write. */
+    private notifyChanged;
     private transaction;
     close(): void;
     getEntry(id: string): KnowledgeEntry | undefined;
@@ -170,6 +193,13 @@ export declare class KbStore {
         minConfidence?: number;
     }): KnowledgeEntry[];
     private refreshEntryCount;
+    /**
+     * Correct an existing entry in place. Used by the vault viewer/editor; the
+     * FTS row and active/pending counts are refreshed in the same transaction.
+     */
+    updateEntry(id: string, patch: KnowledgeEntryPatch): KnowledgeEntry;
+    /** Delete one entry and its FTS row. Returns the removed entry, or undefined when absent. */
+    deleteEntry(id: string): KnowledgeEntry | undefined;
     private writeFts;
     /** FTS-backed candidate retrieval for one candidate vector. Used by both upsert and tests. */
     findSimilar(candidate: Pick<KnowledgeEntry, 'kind' | 'title' | 'content' | 'tags'> & {

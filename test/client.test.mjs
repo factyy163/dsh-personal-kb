@@ -25,6 +25,94 @@ function sampleConfig() {
   }))
 }
 
+function sampleVaultSnapshot(overrides = {}) {
+  const entries = overrides.entries ?? [
+    {
+      id: 'entry-1',
+      kind: 'fact',
+      title: '第一事实',
+      content: '这是第一事实的内容。',
+      tags: ['alpha'],
+      confidence: 0.9,
+      status: 'active',
+      createdAt: 1000,
+      updatedAt: 2000,
+      recalledCount: 2,
+      evidenceCount: 1,
+    },
+    {
+      id: 'entry-2',
+      kind: 'warning',
+      title: '待审警示',
+      content: '这是待审警示的内容。',
+      tags: ['beta', 'gamma'],
+      confidence: 0.4,
+      status: 'pending',
+      createdAt: 1500,
+      updatedAt: 2500,
+      recalledCount: 0,
+      evidenceCount: 1,
+    },
+  ]
+  const active = entries.filter(entry => entry.status === 'active').length
+  const pending = entries.filter(entry => entry.status === 'pending').length
+  return {
+    vaultId: 'work',
+    summaryPath: 'C:/Users/test/.dsh/kb/work/summary.md',
+    summaryDisplayPath: '~/.dsh/kb/work/summary.md',
+    summary: '# 个人知识库：work\n\n## 活跃条目\n\n#### 第一事实\n\n这是第一事实的内容。\n\n## 待审条目\n\n#### 待审警示\n\n这是待审警示的内容。\n',
+    entries,
+    counts: { total: entries.length, active, pending },
+    generatedAt: 1767000000000,
+    lastDistillAt: null,
+    updatedAt: 2500,
+    ...overrides,
+  }
+}
+
+function sampleVaultExport(overrides = {}) {
+  return {
+    vaultId: 'work',
+    exportedAt: 1767000000000,
+    files: [
+      {
+        format: 'md',
+        path: 'C:/Users/test/.dsh/kb/work/exports/kb-work-1.md',
+        displayPath: '~/.dsh/kb/work/exports/kb-work-1.md',
+        filename: 'kb-work-1.md',
+        bytes: 100,
+      },
+      {
+        format: 'json',
+        path: 'C:/Users/test/.dsh/kb/work/exports/kb-work-1.json',
+        displayPath: '~/.dsh/kb/work/exports/kb-work-1.json',
+        filename: 'kb-work-1.json',
+        bytes: 200,
+      },
+    ],
+    ...overrides,
+  }
+}
+
+async function clickControl(node, waitMs = 10) {
+  await TestRenderer.act(async () => {
+    node.props.onClick()
+    await new Promise(resolve => setTimeout(resolve, waitMs))
+  })
+}
+
+async function changeControl(node, value, waitMs = 0) {
+  await TestRenderer.act(async () => {
+    node.props.onChange({ target: { value } })
+    if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs))
+  })
+}
+
+/** Objects created inside the vm client realm have different prototypes; compare their JSON form. */
+function plain(value) {
+  return JSON.parse(JSON.stringify(value))
+}
+
 const MODEL_CATALOG = {
   groups: [
     {
@@ -327,6 +415,16 @@ test('client locale keeps English and Chinese model-source copy in sync', () => 
   assert.equal(zh['distill.provider'], undefined)
   assert.equal(en['distill.privacyWarning'], undefined)
   assert.equal(zh['distill.privacyWarning'], undefined)
+  assert.equal(en['vault.view'], 'View / edit')
+  assert.equal(zh['vault.view'], '查看 / 修正')
+  assert.equal(en['vault.export'], 'Export')
+  assert.equal(zh['vault.export'], '导出')
+  assert.equal(en['viewer.tabSummary'], 'Markdown summary')
+  assert.equal(zh['viewer.tabSummary'], 'Markdown 摘要')
+  assert.equal(en['viewer.tabEntries'], 'Entries / correction')
+  assert.equal(zh['viewer.tabEntries'], '条目 / 修正')
+  assert.match(zh['viewer.summaryHint'], /summary\.md 会自动更新/)
+  assert.match(zh['viewer.deleteWarning'], /无法恢复/)
 })
 
 test('client slot injection calls the Host settings RPC channel', async () => {
@@ -1399,6 +1497,387 @@ test('settings panel validates a legacy overlong reasoning effort', async () => 
   const inline = renderer.root.findByProps({ 'data-pkb-field': 'distill.reasoningEffort' })
     .findAll(node => typeof node.props.className === 'string' && node.props.className === 'pkb-field-error')
   assert.match(textContent(inline[0]), /推理等级最多 64 个字符/)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault cards show summary paths and view/export controls; export writes files and dirty settings block actions', async () => {
+  const config = sampleConfig()
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-export') {
+      if (payload.vaultId === 'general') return { ok: false, error: { message: 'disk full' } }
+      return { ok: true, value: sampleVaultExport() }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  const viewButtons = byAction(renderer, 'view-vault')
+  const exportButtons = byAction(renderer, 'export-vault')
+  assert.equal(viewButtons.length, 2)
+  assert.equal(exportButtons.length, 2)
+  assert.equal(textContent(viewButtons[0]), '查看 / 修正')
+  assert.equal(textContent(exportButtons[0]), '导出')
+  assert.equal(viewButtons[0].props['aria-expanded'], false)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-hint': 0 })), /~\/\.dsh\/kb\/work\/summary\.md/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-hint': 1 })), /~\/\.dsh\/kb\/general\/summary\.md/)
+  assert.equal(calls.some(entry => entry.endpoint === 'vault-read'), false, 'loading settings must not read any vault')
+
+  await clickControl(exportButtons[0])
+  assert.deepEqual(plain(calls.filter(entry => entry.endpoint === 'vault-export')[0].payload), { vaultId: 'work', format: 'all' })
+  const notice = renderer.root.findByProps({ 'data-pkb-vault-notice': 0 })
+  assert.equal(notice.props.role, 'status')
+  assert.match(textContent(notice), /已导出到：~/)
+  assert.match(textContent(notice), /kb-work-1\.md/)
+  assert.match(textContent(notice), /kb-work-1\.json/)
+
+  await clickControl(byAction(renderer, 'export-vault')[1])
+  const failure = renderer.root.findByProps({ 'data-pkb-vault-notice': 1 })
+  assert.equal(failure.props.role, 'alert')
+  assert.match(textContent(failure), /导出失败：disk full/)
+
+  await changeControl(fieldInput(renderer, 'recall.limit'), '7')
+  for (const button of byAction(renderer, 'view-vault')) assert.equal(button.props.disabled, true)
+  for (const button of byAction(renderer, 'export-vault')) assert.equal(button.props.disabled, true)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-hint': 0 })), /保存设置后可查看、修正或导出/)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer shows the generated summary and filterable entries, exports targeted formats and closes', async () => {
+  const config = sampleConfig()
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: sampleVaultSnapshot() }
+    if (endpoint === 'vault-export') return { ok: true, value: sampleVaultExport() }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  assert.deepEqual(plain(calls.filter(entry => entry.endpoint === 'vault-read').map(entry => entry.payload)), [{ vaultId: 'work' }])
+  const viewer = renderer.root.findByProps({ 'data-pkb-viewer': 'work' })
+  assert.equal(viewer.props['data-pkb-viewer-phase'], 'ready')
+  assert.equal(byAction(renderer, 'view-vault')[0].props['aria-expanded'], true)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-counts': '' })), /活跃 1 · 待审 1 · 共 2 条/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-content': '' })), /# 个人知识库：work/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-content': '' })), /第一事实/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-path': '' })), /~\/\.dsh\/kb\/work\/summary\.md/)
+
+  await clickControl(byAction(renderer, 'export-viewer-md')[0])
+  assert.deepEqual(plain(calls.filter(entry => entry.endpoint === 'vault-export').at(-1).payload), { vaultId: 'work', format: 'md' })
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'success' })), /已导出到/)
+  await clickControl(byAction(renderer, 'export-viewer-json')[0])
+  assert.deepEqual(plain(calls.filter(entry => entry.endpoint === 'vault-export').at(-1).payload), { vaultId: 'work', format: 'json' })
+
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  assert.deepEqual(
+    renderer.root.findAll(node => node.props['data-pkb-entry-id'] !== undefined).map(node => node.props['data-pkb-entry-id']),
+    ['entry-1', 'entry-2'],
+  )
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-1' })), /置信度 0\.90/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' })), /召回 0 次/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-count': '' })), /显示 2 \/ 2 条/)
+
+  await changeControl(renderer.root.findByProps({ 'data-pkb-entry-search': '' }), '警示')
+  assert.deepEqual(
+    renderer.root.findAll(node => node.props['data-pkb-entry-id'] !== undefined).map(node => node.props['data-pkb-entry-id']),
+    ['entry-2'],
+  )
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-count': '' })), /显示 1 \/ 2 条/)
+  await changeControl(renderer.root.findByProps({ 'data-pkb-entry-search': '' }), '')
+  await changeControl(renderer.root.findByProps({ 'data-pkb-entry-filter-status': '' }), 'pending')
+  assert.deepEqual(
+    renderer.root.findAll(node => node.props['data-pkb-entry-id'] !== undefined).map(node => node.props['data-pkb-entry-id']),
+    ['entry-2'],
+  )
+  await changeControl(renderer.root.findByProps({ 'data-pkb-entry-filter-kind': '' }), 'fact')
+  assert.equal(renderer.root.findAll(node => node.props['data-pkb-entry-id'] !== undefined).length, 0)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-count': '' })), /显示 0 \/ 2 条/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-panel': 'entries' })), /没有符合筛选条件的条目/)
+
+  await clickControl(byAction(renderer, 'close-viewer')[0])
+  assert.equal(renderer.root.findAll(node => node.props['data-pkb-viewer'] !== undefined).length, 0)
+  assert.equal(byAction(renderer, 'view-vault')[0].props['aria-expanded'], false)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer validates and saves entry corrections, then shows the refreshed summary and counts', async () => {
+  const config = sampleConfig()
+  const calls = []
+  let snapshot = sampleVaultSnapshot()
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: snapshot }
+    if (endpoint === 'vault-entry-update') {
+      const entries = [
+        { ...snapshot.entries[0], ...payload.patch, updatedAt: 3000 },
+        snapshot.entries[1],
+      ]
+      snapshot = sampleVaultSnapshot({
+        entries,
+        summary: '# 个人知识库：work\n\n## 活跃条目\n\n#### 已修正事实\n\n修正后的内容。\n',
+      })
+      return { ok: true, value: snapshot }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  const card = renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-1' })
+  await clickControl(card.findByProps({ 'data-pkb-action': 'edit-entry' }))
+  const editor = () => renderer.root.findByProps({ 'data-pkb-entry-editor': 'entry-1' })
+  assert.ok(editor())
+  assert.equal(byAction(renderer, 'edit-entry').length, 1, 'only one entry can be edited at a time')
+  assert.equal(renderer.root.findByProps({ 'data-pkb-entry-search': '' }).props.disabled, true)
+  assert.equal(byAction(renderer, 'refresh-viewer')[0].props.disabled, true)
+  assert.equal(byAction(renderer, 'close-viewer')[0].props.disabled, true, 'closing cannot silently drop the draft')
+  assert.equal(byAction(renderer, 'view-vault')[0].props.disabled, true, 'another vault cannot replace the open editor')
+  assert.equal(byAction(renderer, 'edit-entry')[0].props.disabled, true, 'a second entry cannot replace the open draft')
+  assert.equal(byAction(renderer, 'delete-entry')[0].props.disabled, true)
+  assert.equal(byAction(renderer, 'reload')[0].props.disabled, true, 'config reload waits for the open edit')
+  assert.equal(fieldInput(renderer, 'recall.limit').props.disabled, true, 'vault/config fields cannot drop the open edit')
+
+  const field = name => editor().findByProps({ 'data-pkb-entry-input': name })
+  await changeControl(field('content'), '   ')
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'content' })), /内容不能为空/)
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, true)
+  await changeControl(field('content'), '修正后的内容。')
+  await changeControl(field('title'), '标'.repeat(161))
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'title' })), /标题最多 160 个字符/)
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, true)
+  await changeControl(field('title'), '已修正事实')
+  await changeControl(field('confidence'), '2')
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'confidence' })), /置信度必须是/)
+  await changeControl(field('confidence'), '0.97')
+  await changeControl(field('tags'), Array.from({ length: 13 }, (_, index) => `t${index}`).join(','))
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'tags' })), /标签最多 12 个/)
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, true)
+  await changeControl(field('tags'), 'x'.repeat(49))
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'tags' })), /每个标签最多 48 个字符/)
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, true)
+  await changeControl(field('tags'), '#fixed, quality, fixed')
+  await changeControl(field('status'), 'pending')
+  await changeControl(field('kind'), 'procedure')
+  assert.equal(calls.some(entry => entry.endpoint === 'vault-entry-update'), false, 'invalid drafts never reach the Host')
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, false)
+
+  await clickControl(editor().findByProps({ 'data-pkb-action': 'save-entry' }))
+  assert.deepEqual(plain(calls.find(entry => entry.endpoint === 'vault-entry-update').payload), {
+    vaultId: 'work',
+    entryId: 'entry-1',
+    expectedUpdatedAt: 2000,
+    patch: {
+      kind: 'procedure',
+      status: 'pending',
+      title: '已修正事实',
+      content: '修正后的内容。',
+      tags: ['fixed', 'quality'],
+      confidence: 0.97,
+    },
+  })
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'success' })), /已保存，摘要已更新/)
+  assert.equal(renderer.root.findAll(node => node.props['data-pkb-entry-editor'] !== undefined).length, 0)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-counts': '' })), /活跃 0 · 待审 2 · 共 2 条/)
+  assert.equal(byAction(renderer, 'close-viewer')[0].props.disabled, false)
+  assert.equal(byAction(renderer, 'view-vault')[0].props.disabled, false)
+  assert.equal(fieldInput(renderer, 'recall.limit').props.disabled, false)
+  await clickControl(byAction(renderer, 'viewer-tab-summary')[0])
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-content': '' })), /修正后的内容/)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer requires confirmation before deleting an entry and refreshes the summary', async () => {
+  const config = sampleConfig()
+  const calls = []
+  let snapshot = sampleVaultSnapshot()
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: snapshot }
+    if (endpoint === 'vault-entry-delete') {
+      const entries = snapshot.entries.filter(entry => entry.id !== payload.entryId)
+      snapshot = sampleVaultSnapshot({
+        entries,
+        summary: '# 个人知识库：work\n\n#### 第一事实\n\n这是第一事实的内容。\n',
+      })
+      return { ok: true, value: snapshot }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' }).findByProps({ 'data-pkb-action': 'delete-entry' }))
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' })), /删除“待审警示”？/)
+  assert.equal(calls.some(entry => entry.endpoint === 'vault-entry-delete'), false)
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' }).findByProps({ 'data-pkb-action': 'cancel-delete-entry' }))
+  assert.equal(renderer.root.findAll(node => node.props['data-pkb-action'] === 'confirm-delete-entry').length, 0)
+
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' }).findByProps({ 'data-pkb-action': 'delete-entry' }))
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-2' }).findByProps({ 'data-pkb-action': 'confirm-delete-entry' }))
+  assert.deepEqual(plain(calls.find(entry => entry.endpoint === 'vault-entry-delete').payload), { vaultId: 'work', entryId: 'entry-2' })
+  assert.deepEqual(
+    renderer.root.findAll(node => node.props['data-pkb-entry-id'] !== undefined).map(node => node.props['data-pkb-entry-id']),
+    ['entry-1'],
+  )
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'success' })), /已删除，摘要已更新/)
+  await clickControl(byAction(renderer, 'viewer-tab-summary')[0])
+  const summary = textContent(renderer.root.findByProps({ 'data-pkb-summary-content': '' }))
+  assert.match(summary, /第一事实/)
+  assert.doesNotMatch(summary, /待审警示/)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer recovers from load errors, retries and keeps failed corrections editable', async () => {
+  const config = sampleConfig()
+  let readAttempts = 0
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') {
+      readAttempts += 1
+      if (readAttempts === 1) return { ok: false, error: { message: 'Unknown vault: work' } }
+      return { ok: true, value: sampleVaultSnapshot({ summaryWriteError: 'Could not write C:/kb/summary.md: EACCES' }) }
+    }
+    if (endpoint === 'vault-entry-update') return { ok: false, error: { message: 'disk full' } }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-error': 'vault-viewer' })), /无法读取知识库：Unknown vault: work/)
+  assert.equal(renderer.root.findByProps({ 'data-pkb-viewer': 'work' }).props['data-pkb-viewer-phase'], 'error')
+  await clickControl(byAction(renderer, 'retry-viewer')[0])
+  assert.equal(readAttempts, 2)
+  assert.equal(renderer.root.findByProps({ 'data-pkb-viewer': 'work' }).props['data-pkb-viewer-phase'], 'ready')
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-summary-content': '' })), /第一事实/)
+  assert.match(
+    textContent(renderer.root.findByProps({ 'data-pkb-viewer-summary-warning': '' })),
+    /知识库可用，但 summary\.md 未能刷新：Could not write/,
+  )
+
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-1' }).findByProps({ 'data-pkb-action': 'edit-entry' }))
+  const editor = () => renderer.root.findByProps({ 'data-pkb-entry-editor': 'entry-1' })
+  await changeControl(editor().findByProps({ 'data-pkb-entry-input': 'content' }), '保存会失败的新内容')
+  await clickControl(editor().findByProps({ 'data-pkb-action': 'save-entry' }))
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'error' })), /操作失败：disk full/)
+  assert.ok(editor(), 'the draft stays open for retry after a Host error')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer preserves untouched comma tags and validates per-tag length', async () => {
+  const config = sampleConfig()
+  const calls = []
+  const base = sampleVaultSnapshot()
+  let snapshot = sampleVaultSnapshot({ entries: [{ ...base.entries[0], tags: ['release, npm'] }, base.entries[1]] })
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: snapshot }
+    if (endpoint === 'vault-entry-update') {
+      const entries = snapshot.entries.map(entry => entry.id === payload.entryId
+        ? { ...entry, ...payload.patch, updatedAt: 3000 }
+        : entry)
+      snapshot = sampleVaultSnapshot({ entries, summary: '# 个人知识库：work\n\n#### 已保存\n\n只改正文。\n' })
+      return { ok: true, value: snapshot }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-1' }).findByProps({ 'data-pkb-action': 'edit-entry' }))
+  const editor = () => renderer.root.findByProps({ 'data-pkb-entry-editor': 'entry-1' })
+  const field = name => editor().findByProps({ 'data-pkb-entry-input': name })
+  assert.equal(field('tags').props.value, 'release, npm')
+
+  await changeControl(field('tags'), 'x'.repeat(49))
+  assert.match(textContent(editor().findByProps({ 'data-pkb-entry-field': 'tags' })), /每个标签最多 48 个字符/)
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, true)
+  await changeControl(field('tags'), 'release, npm')
+  await changeControl(field('content'), '只改正文。')
+  await clickControl(editor().findByProps({ 'data-pkb-action': 'save-entry' }))
+  const payload = plain(calls.find(entry => entry.endpoint === 'vault-entry-update').payload)
+  assert.equal(payload.expectedUpdatedAt, 2000)
+  assert.deepEqual(payload.patch.tags, ['release, npm'], 'untouched stored tags are not re-split')
+  assert.equal(payload.patch.content, '只改正文。')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer surfaces stale-edit conflicts and keeps the draft open', async () => {
+  const config = sampleConfig()
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: sampleVaultSnapshot() }
+    if (endpoint === 'vault-entry-update') {
+      return { ok: false, error: { code: 'personal-kb/entry-conflict', message: 'Entry changed since it was loaded; refresh and reapply your edits.' } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  await clickControl(byAction(renderer, 'viewer-tab-entries')[0])
+  await clickControl(renderer.root.findByProps({ 'data-pkb-entry-id': 'entry-1' }).findByProps({ 'data-pkb-action': 'edit-entry' }))
+  const editor = () => renderer.root.findByProps({ 'data-pkb-entry-editor': 'entry-1' })
+  await changeControl(editor().findByProps({ 'data-pkb-entry-input': 'content' }), '本地修改')
+  await clickControl(editor().findByProps({ 'data-pkb-action': 'save-entry' }))
+  assert.equal(plain(calls.find(entry => entry.endpoint === 'vault-entry-update').payload).expectedUpdatedAt, 2000)
+  assert.match(
+    textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'error' })),
+    /该条目在此期间已被修改。请取消修正、刷新列表后重新修改/,
+  )
+  assert.ok(editor(), 'the draft remains open after a conflict so the user can copy their changes')
+  assert.equal(editor().findByProps({ 'data-pkb-action': 'save-entry' }).props.disabled, false)
+  await clickControl(editor().findByProps({ 'data-pkb-action': 'cancel-edit-entry' }))
+  assert.equal(renderer.root.findAll(node => node.props['data-pkb-entry-editor'] !== undefined).length, 0)
+  assert.equal(byAction(renderer, 'close-viewer')[0].props.disabled, false)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('vault viewer locks alternate close/config controls while an export action is in flight', async () => {
+  const config = sampleConfig()
+  let resolveExport
+  const pendingExport = new Promise(resolve => { resolveExport = resolve })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'vault-read') return { ok: true, value: sampleVaultSnapshot() }
+    if (endpoint === 'vault-export') return pendingExport
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  await clickControl(byAction(renderer, 'view-vault')[0])
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'export-viewer-md')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(byAction(renderer, 'close-viewer')[0].props.disabled, true)
+  assert.equal(byAction(renderer, 'view-vault')[0].props.disabled, true)
+  assert.equal(byAction(renderer, 'reload')[0].props.disabled, true)
+  assert.equal(byAction(renderer, 'export-vault')[0].props.disabled, true)
+  assert.equal(fieldInput(renderer, 'recall.limit').props.disabled, true)
+  await TestRenderer.act(async () => {
+    resolveExport({ ok: true, value: sampleVaultExport() })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(byAction(renderer, 'close-viewer')[0].props.disabled, false)
+  assert.equal(byAction(renderer, 'view-vault')[0].props.disabled, false)
+  assert.equal(byAction(renderer, 'reload')[0].props.disabled, false)
+  assert.equal(byAction(renderer, 'export-vault')[0].props.disabled, false)
+  assert.equal(fieldInput(renderer, 'recall.limit').props.disabled, false)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-viewer-message': 'success' })), /已导出到/)
   await TestRenderer.act(async () => { renderer.unmount() })
 })
 

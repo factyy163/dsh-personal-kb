@@ -1,6 +1,7 @@
 import { type ResolvedConfig } from './config.js';
 import type { KbLogger } from './kb-distill.js';
 import { type ModelCatalogView } from './kb-model-catalog.js';
+import { type VaultInspectorAdapter } from './kb-summary.js';
 import type { WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js';
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export declare const SETTINGS_RPC_CHANNEL = "/personal-kb";
@@ -9,6 +10,10 @@ export declare const SETTINGS_RPC_SAVE = "save";
 export declare const SETTINGS_RPC_MODELS = "models";
 export declare const SETTINGS_RPC_WORKSPACE_READ = "workspace-read";
 export declare const SETTINGS_RPC_WORKSPACE_SAVE = "workspace-save";
+export declare const SETTINGS_RPC_VAULT_READ = "vault-read";
+export declare const SETTINGS_RPC_VAULT_ENTRY_UPDATE = "vault-entry-update";
+export declare const SETTINGS_RPC_VAULT_ENTRY_DELETE = "vault-entry-delete";
+export declare const SETTINGS_RPC_VAULT_EXPORT = "vault-export";
 export interface SettingsRpcPeer {
     principal?: {
         kind?: string;
@@ -45,6 +50,8 @@ export interface SettingsRpcDeps {
     getModelCatalog?: () => Promise<ModelCatalogView | undefined>;
     /** Durable per-workspace vault overrides for the workspace routing endpoints. */
     workspaceVaults?: WorkspaceVaultRpcAdapter;
+    /** Vault summaries, entry corrections and exports for the viewer endpoints. */
+    vaultInspector?: VaultInspectorAdapter;
     packageName?: string;
     logger?: KbLogger;
 }
@@ -87,4 +94,5 @@ export declare function registerSettingsRpc(scope: SettingsRpcScope, deps: Setti
 export declare function installSettingsRpc(ctx: SettingsRpcContextLike, getConfig: () => ResolvedConfig, logger?: KbLogger, options?: {
     workspaceVaults?: WorkspaceVaultRpcAdapter;
     getModelCatalog?: () => Promise<ModelCatalogView | undefined>;
+    vaultInspector?: VaultInspectorAdapter;
 }): void;

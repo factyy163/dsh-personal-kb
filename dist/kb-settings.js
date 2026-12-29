@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { resolveConfig } from './config.js';
 import { loadModelCatalog } from './kb-model-catalog.js';
+import { contractHomePath, isRecord, VaultSummaryError, } from './kb-summary.js';
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export const SETTINGS_RPC_CHANNEL = '/personal-kb';
 export const SETTINGS_RPC_READ = 'read';
@@ -9,9 +10,10 @@ export const SETTINGS_RPC_SAVE = 'save';
 export const SETTINGS_RPC_MODELS = 'models';
 export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read';
 export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save';
-function isRecord(value) {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export const SETTINGS_RPC_VAULT_READ = 'vault-read';
+export const SETTINGS_RPC_VAULT_ENTRY_UPDATE = 'vault-entry-update';
+export const SETTINGS_RPC_VAULT_ENTRY_DELETE = 'vault-entry-delete';
+export const SETTINGS_RPC_VAULT_EXPORT = 'vault-export';
 function failure(code, message) {
     return { ok: false, error: { code, message, details: {} } };
 }
@@ -25,19 +27,6 @@ function hostMeta() {
         pathSeparator: path.sep,
         caseInsensitivePaths: process.platform === 'win32',
     };
-}
-/** Turn an absolute path under the user's home back into the portable `~/...` form. */
-function contractHomePath(value) {
-    if (!path.isAbsolute(value))
-        return value;
-    const home = homedir();
-    const relative = path.relative(home, value);
-    if (relative === '')
-        return '~';
-    if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-        return `~/${relative.split(path.sep).join('/')}`;
-    }
-    return value;
 }
 /** The editable, home-contracted configuration returned to the Client page. */
 export function editableConfig(config) {
@@ -90,6 +79,19 @@ function resolveEditableEntry(deps, editor) {
         // Nothing else to resolve; the caller reports the unavailable state.
     }
     return undefined;
+}
+function requireVaultPayload(payload) {
+    if (!isRecord(payload)) {
+        throw new VaultSummaryError('invalid-vault-payload', 'Vault payload must be an object');
+    }
+    return payload;
+}
+function requireVaultString(payload, field) {
+    const value = payload[field];
+    if (typeof value !== 'string' || value.trim() === '') {
+        throw new VaultSummaryError('invalid-vault-payload', `${field} must be a non-empty string`);
+    }
+    return value.trim();
 }
 export function createSettingsRpcHandler(deps) {
     return async (endpoint, payload, signal, peer) => {
@@ -186,6 +188,44 @@ export function createSettingsRpcHandler(deps) {
                     return failure(code, message);
                 }
             }
+            if (endpoint === SETTINGS_RPC_VAULT_READ
+                || endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE
+                || endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE
+                || endpoint === SETTINGS_RPC_VAULT_EXPORT) {
+                const inspector = deps.vaultInspector;
+                if (inspector === undefined) {
+                    return failure('personal-kb/vault-unavailable', 'Knowledge base viewing and export are unavailable in this profile.');
+                }
+                const body = requireVaultPayload(payload);
+                const vaultId = requireVaultString(body, 'vaultId');
+                if (endpoint === SETTINGS_RPC_VAULT_READ) {
+                    return { ok: true, value: inspector.read(vaultId) };
+                }
+                if (endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE) {
+                    const entryId = requireVaultString(body, 'entryId');
+                    if (!isRecord(body.patch)) {
+                        throw new VaultSummaryError('invalid-entry', 'Entry patch must be an object');
+                    }
+                    const expectedUpdatedAt = body.expectedUpdatedAt;
+                    if (expectedUpdatedAt !== undefined
+                        && (typeof expectedUpdatedAt !== 'number' || !Number.isFinite(expectedUpdatedAt))) {
+                        throw new VaultSummaryError('invalid-entry', 'expectedUpdatedAt must be a finite number');
+                    }
+                    return {
+                        ok: true,
+                        value: inspector.updateEntry(vaultId, entryId, body.patch, expectedUpdatedAt),
+                    };
+                }
+                if (endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE) {
+                    const entryId = requireVaultString(body, 'entryId');
+                    return { ok: true, value: inspector.deleteEntry(vaultId, entryId) };
+                }
+                const rawFormat = body.format === undefined ? 'all' : body.format;
+                if (rawFormat !== 'md' && rawFormat !== 'json' && rawFormat !== 'all') {
+                    throw new VaultSummaryError('invalid-export-format', 'Export format must be md, json or all');
+                }
+                return { ok: true, value: inspector.exportVault(vaultId, rawFormat) };
+            }
             return failure('personal-kb/unknown-method', `Unknown settings method: ${String(endpoint)}`);
         }
         catch (error) {
@@ -193,15 +233,26 @@ export function createSettingsRpcHandler(deps) {
                 throw error;
             const message = errorMessage(error);
             deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`);
+            if (error instanceof VaultSummaryError) {
+                return failure(`personal-kb/${error.code}`, message);
+            }
             const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
                 ? `personal-kb/${String(endpoint)}-failed`
                 : endpoint === SETTINGS_RPC_MODELS
                     ? 'personal-kb/models-failed'
-                    : endpoint === SETTINGS_RPC_SAVE
-                        ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('recall.') || message.includes('vault '))
-                            ? 'personal-kb/invalid-config'
-                            : 'personal-kb/save-failed'
-                        : 'personal-kb/read-failed';
+                    : endpoint === SETTINGS_RPC_VAULT_READ
+                        ? 'personal-kb/vault-read-failed'
+                        : endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE
+                            ? 'personal-kb/entry-update-failed'
+                            : endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE
+                                ? 'personal-kb/entry-delete-failed'
+                                : endpoint === SETTINGS_RPC_VAULT_EXPORT
+                                    ? 'personal-kb/vault-export-failed'
+                                    : endpoint === SETTINGS_RPC_SAVE
+                                        ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('recall.') || message.includes('vault '))
+                                            ? 'personal-kb/invalid-config'
+                                            : 'personal-kb/save-failed'
+                                        : 'personal-kb/read-failed';
             return failure(code, message);
         }
     };
@@ -233,6 +284,7 @@ export function installSettingsRpc(ctx, getConfig, logger, options = {}) {
                 getConfig,
                 getModelCatalog: options.getModelCatalog ?? (() => loadModelCatalog(ctx, logger)),
                 workspaceVaults: options.workspaceVaults,
+                vaultInspector: options.vaultInspector,
                 logger,
             });
         }

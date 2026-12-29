@@ -456,6 +456,32 @@ test('kb_add and kb_search execute through the real apply registrations and rout
   await assert.rejects(() => add.execute(addArgs, {}), /此工具需要在一个 DSH 会话中调用/)
 })
 
+test('apply generates summary.md at startup and refreshes it after kb_add', async (t) => {
+  const h = createPluginHarness({ preseed: preseedRecall })
+  t.after(() => h.close())
+  const summaryPath = path.join(h.paths.vaultDir, 'summary.md')
+  const startup = readFileSync(summaryPath, 'utf8')
+  assert.match(startup, /# 个人知识库：general/)
+  assert.match(startup, /条目总数：1（活跃 1，待审 0）/)
+  assert.ok(startup.includes('#### vault 路由规则'))
+  assert.ok(startup.includes('personal-kb 的 vault 路由按工作区路径的最长前缀匹配'))
+
+  const add = h.state.tools.get('kb_add')
+  const added = await add.execute({
+    kind: 'procedure',
+    title: '摘要同步测试',
+    content: '调用 kb_add 后 summary.md 会立即刷新。',
+    tags: ['summary'],
+    confidence: 0.91,
+  }, makeExec('session-summary', h.paths.workspaceDir))
+  assert.equal(added.vaultId, 'general')
+  const updated = readFileSync(summaryPath, 'utf8')
+  assert.match(updated, /条目总数：2（活跃 2，待审 0）/)
+  assert.ok(updated.includes('#### 摘要同步测试'))
+  assert.ok(updated.includes('调用 kb_add 后 summary.md 会立即刷新。'))
+  assert.ok(updated.includes('#### vault 路由规则'))
+})
+
 test('the effect cleanup disposer awaits teardown, clears the recall cache and closes stores', async (t) => {
   const h = createPluginHarness({ preseed: preseedRecall })
   t.after(() => h.close())

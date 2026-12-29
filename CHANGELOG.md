@@ -2,6 +2,23 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。更完整的模块设计、API 核对与状态机说明见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
+## 0.3.0 — 2026-12-29
+
+### 新增
+
+- **每库自动摘要 `summary.md`**：在插件启动时为每个知识库生成 `<vault.path>/summary.md`，并在 `kb_add`、归档蒸馏、`last_distill_at` 更新以及查看面板的修正/删除后立即重写。摘要为确定性 Markdown：概览（生成时间、活跃/待审/总数、分类统计、最近更新、最近归档沉淀）、按 `事实/偏好/流程/警示` 分组的活跃条目，以及独立的待审条目区；条目包含标题、置信度、证据次数、标签、更新时间与正文，按置信度/更新时间稳定排序。写入采用同目录临时文件 + 原子 rename；摘要只由 SQLite 派生、不回读为知识源，直接编辑文件会在下次刷新时被覆盖。摘要写入失败不会回滚已提交的条目写入或阻止读取：快照携带 `summaryWriteError`，面板显示非阻断警告、导出返回 `summary-write-failed`。
+- **每库“查看 / 修正”面板**：每张知识库卡片底部新增“查看 / 修正”和“导出”，并显示自动摘要路径。面板内 “Markdown 摘要”页展示当前 `summary.md`；“条目 / 修正”页支持按标题/内容/标签搜索，按活跃/待审状态与类型筛选，逐条修正类型、状态、标题、内容、标签、置信度，或经二次确认后删除；待审条目可直接改为活跃。客户端即时校验标题/正文/置信度/标签，Host 再次严格校验并更新条目、FTS、`entry_count` 与 `updated_at`；标题超 160、标签超 12 个或单个超 48 字符会拒绝而不是截断。保存携带 `expectedUpdatedAt`：后台合并或其它修正导致版本变化时返回 `entry-conflict`，保留草稿并提示取消/刷新后重试，不静默覆盖。未改动的标签字段按原数组回传，避免含逗号/换行的合法旧标签被误拆分。编辑/动作期间锁定筛选、刷新、关闭、切换知识库及配置页的重新读取/保存等替代入口；补充条目专属 `aria-label`、表单/确认焦点与标签页方向键支持。删除会立即从召回与摘要移除且不可恢复。有未保存配置草稿时卡片操作禁用并提示先保存。
+- **每库导出 Markdown / JSON**：卡片“导出”将当前库写入 `<vault.path>/exports/kb-<名称>-<YYYYMMDD-HHmmss-SSS>.md` 与同名 `.json`；查看面板可单独导出其中一种格式。同一毫秒重复导出自动追加 `-2` 等后缀，不覆盖已有文件；成功后在界面显示 `~/...` 路径，失败返回 `export-write-failed`。JSON 格式 `dsh-personal-kb-export/v1`，包含 `exportedAt`、`vaultId`、`counts`、`lastDistillAt` 与完整条目。
+- **`vault-*` owner-only RPC**：`/personal-kb` 新增 `vault-read`、`vault-entry-update`、`vault-entry-delete`、`vault-export`；严格校验 payload、`expectedUpdatedAt` 与 format，并把未知库/条目、并发冲突、无效条目字段、payload 错误、摘要/导出写入失败分别映射为稳定错误码。`vault-read`/修正/删除在仅摘要写入失败时仍返回快照与 `summaryWriteError`；端点只接受知识库名称，操作已保存配置中的库，不接收任意路径。
+- **`KbStore` 修正/删除与变更通知**：新增 `KbStoreOptions.onChange`、`updateEntry(id, patch)`、`deleteEntry(id)`、`KnowledgeEntryPatch` 与 `KbEntryValidationError`。知识/元数据写入后触发通知，召回计数更新不触发；观察者异常不破坏已提交写入。SQLite schema 保持 v2，无迁移。
+- **测试与文档**：新增 `test/summary.test.mjs`（10 项），扩充 `test/settings-rpc.test.mjs`（+2）、`test/plugin.test.mjs`（+1）、`test/client.test.mjs`（+8）；全量由 120 项增至 **141 项**。更新 README、`docs/ARCHITECTURE.md` 与中英文插件描述。
+
+### 验证
+
+- Host + Client 类型检查通过；**141/141** 项自动化测试通过（`pnpm run check`）；`pnpm run build` 重建 `dist/`（新增 `dist/kb-summary.*`，更新 `dist/kb-store.*`、`dist/kb-settings.*`、`dist/client.js`）。
+- 本机 DSH `0.4.0-rc.1` Desktop 下重载 `include:personal-kb` 并刷新页面实测：`self_default` / `pilot` 的查看面板、摘要预览、条目搜索/状态/类型筛选、编辑保存、删除二次确认与删除、Markdown/JSON 导出均正常；在 `pilot` 中用临时条目验证“修正 → `summary.md` 立即更新 → 删除 → 摘要恢复 8 条”，随后临时条目已删除且数据库恢复原状；导出文件与 `summary.md` 内容核对一致（Markdown 逐字节相同，JSON 条目数与结构正确）。
+- 未在真实 provider 上重新验证蒸馏；摘要写入失败、并发冲突、标签边界与导出期间锁定等分支由自动化测试覆盖，未在真实窗口逐一复现。
+
 ## 0.2.2 — 2026-12-29
 
 ### 改进

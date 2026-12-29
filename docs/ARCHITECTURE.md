@@ -10,16 +10,17 @@
 |---|---|---|
 | `kb-router.ts` | `src/kb-router.ts` | 工作区覆盖 + 最长前缀路由 + 会话级 pin |
 | `kb-workspace-routes.ts` | `src/kb-workspace-routes.ts` | 工作区 → 知识库映射文件、成员归属、RPC 适配器 |
-| `kb-store.ts` | `src/kb-store.ts` | `node:sqlite` + FTS5 + 事务、搜索、合并、状态表 |
+| `kb-store.ts` | `src/kb-store.ts` | `node:sqlite` + FTS5 + 事务、搜索、合并、状态表、条目修正/删除与 `onChange` 变更通知 |
+| `kb-summary.ts` | `src/kb-summary.ts` | 每库 `summary.md` 自动生成与原子写入、查看快照、条目修正/删除校验、Markdown/JSON 导出与目录安全路径 |
 | `kb-distill.ts` | `src/kb-distill.ts` | LLM 结构化抽取、规则回退、JSON 校验、去重应用、`follow`/`fixed` 模型来源解析 |
 | `kb-recall.ts` | `src/kb-recall.ts` | pre-step 检索缓存 + 同步 context 注入 |
 | `kb-lifecycle.ts` | `src/kb-lifecycle.ts` | 归档 → 沉淀 → 保持隐藏/失败恢复的状态机 |
 | `tools.ts` | `src/tools.ts` | `kb_search` / `kb_add` |
 | `config.ts` | `src/config.ts` | Schemastery 配置 schema + 跨字段解析（含 `distill.modelMode` 推断与校验） |
 | `kb-model-catalog.ts` | `src/kb-model-catalog.ts` | 设置页模型目录投影：`modelController.catalog()` 优先、`llm` 回退、默认选择（保留 `reasoning.efforts` 元数据，供 `models` RPC 与推理等级下拉） |
-| `kb-settings.ts` | `src/kb-settings.ts` | Client 设置面板与工作区选择的 owner-only Connection RPC（`read`/`save`/`models`/`workspace-*`）、跨字段校验、configEditor 写入 |
+| `kb-settings.ts` | `src/kb-settings.ts` | Client 设置面板、工作区选择与知识库查看/导出的 owner-only Connection RPC（`read`/`save`/`models`/`workspace-*`/`vault-*`）、跨字段校验、configEditor 写入 |
 | `index.ts` | `src/index.ts` | Host 入口、依赖注入、lifecycle 注册 |
-| `client/index.tsx` | `dist/client.js`（经 `scripts/build-client.mjs`） | Client 设置面板（含模型来源/模型目录/推理等级选择器）、工作区知识库设置页与工作区右键菜单 |
+| `client/index.tsx` | `dist/client.js`（经 `scripts/build-client.mjs`） | Client 设置面板（含模型来源/模型目录/推理等级选择器、知识库查看/修正/导出面板）、工作区知识库设置页与工作区右键菜单 |
 
 对最初设计中 API 假设的修正（均以运行中源码/类型核对为准）：
 
@@ -59,7 +60,7 @@
                  └──────────────────┘
 ```
 
-运行时只有内存中的 `Map<vaultId, KbStore>` 与每个会话的召回缓存；所有持久状态在 SQLite 中。设置页的模型目录由 `kb-settings.ts` 通过 `kb-model-catalog.ts` 读取（`modelController.catalog()` 优先、`llm` 回退），只用于填充固定模型下拉，不参与蒸馏或召回数据流。
+运行时只有内存中的 `Map<vaultId, KbStore>` 与每个会话的召回缓存；知识条目的权威持久状态在 SQLite 中，`summary.md` 与 `exports/` 是派生的本地文件。`VaultSummaryService` 持有同一组 `KbStore` 引用并负责摘要、查看/修正与导出；`KbStore` 的知识/元数据写操作通过 `onChange` 回调触发摘要刷新。设置页的模型目录由 `kb-settings.ts` 通过 `kb-model-catalog.ts` 读取（`modelController.catalog()` 优先、`llm` 回退），只用于填充固定模型下拉，不参与蒸馏或召回数据流。
 
 ## 3. 路由（`KbRouter`）
 
@@ -179,6 +180,14 @@ distill_runs (
 新候选达不到 `minConfidence`（默认 0.65）则 `status='pending'`；`search` 默认只查 `active`，`includePending: true`（或 `kb_search(include_pending: true)`）可查待审池。
 
 `upsertMany` 在一个 `BEGIN IMMEDIATE … COMMIT` 中处理一次蒸馏的全部候选，任何一步失败整体回滚；结束时重新计算 `vault_meta.entry_count`。
+
+### 4.6 人工修正、删除与变更通知
+
+- `KbStoreOptions.onChange` 由 `index.ts` 传入；`upsert`、`upsertMany`、`markDistilled`、`updateEntry`、`deleteEntry` 在事务提交后调用，用于同步 `summary.md`。`search(track: true)` 只更新 `recalled_count`/`last_recalled_at`，**不触发**变更通知，避免每轮召回重写摘要；摘要也不展示召回次数。
+- `updateEntry(id, patch)` 只允许 `kind`/`title`/`content`/`tags`/`confidence`/`status`。校验失败抛 `KbEntryValidationError` 且不写库：内容去首尾空白后非空且 ≤8000 字符；标题折叠空白后必须 ≤160 字符（严格拒绝而非截断），空标题由正文首行派生；标签先去 `#`、大小写不敏感去重，每项必须 ≤48 字符且最多 12 个（严格拒绝而非截断；标签内可含逗号/换行等字符，存储层不拆分）；置信度必须为 0–1 的有限数；`kind`/`status` 必须属于已定义枚举。未变化时直接返回原条目，不更新时间也不触发通知。
+- 有效修正与写 FTS、重算 `entry_count` 在同一个 `BEGIN IMMEDIATE` 事务中完成；保留 `id`、`createdAt`、`recall/evidence` 计数与来源会话；`updatedAt = now()`。待审/活跃切换即时影响召回与 `summary.md`。
+- `deleteEntry(id)` 在同一事务内删除 `knowledge_entries` 行与对应 `knowledge_fts` 行并重算计数，返回被删除条目；不存在时返回 `undefined`。删除不可恢复。
+- `notifyChanged()` 捕获观察者异常，保证已提交的知识写入不会因为摘要文件写失败而变成调用失败；观察者（`index.ts`）自行记录 warning。
 
 ## 5. 归档 → 蒸馏 → 隐藏/恢复（`KbLifecycle`）
 
@@ -321,6 +330,7 @@ agent loop per proposed step:
 - **推理等级下拉**：`distill.reasoningEffort` 由 `ReasoningEffortField` 渲染为 `<select data-pkb-effort-select>`（`data-pkb-field="distill.reasoningEffort"`），在跟随对话与固定模型两种来源下都显示（位于“模型来源”与固定模型下拉之后）。首项为“自动（模型最低等级）”（`value=""`、`data-pkb-effort-option="auto"`），保持 Host “留空则选模型最低等级”的语义；其余选项来自模型目录的 `reasoning.efforts`：固定模式且模型目录就绪、所选模型在目录中时，只列出该模型声明的 `efforts`（保持目录声明顺序，选项文本为 `effort.name`，`title` 为可选 `description`）；跟随对话、所选模型不在目录、或目录未就绪（加载中/加载失败）时，用 `unionCatalogEfforts()` 汇总目录中所有模型声明的等级——先按 `off`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` 排序，未知 id 按首次出现顺序追加，按 id 去重；目录没有任何等级元数据时只有“自动”。若已保存的非空等级不在当前可用选项中，会追加一个保留当前值的选项（`data-pkb-effort-option="saved"`、`data-pkb-effort-unavailable="true"`，文本为“{值} (不可用)”）并保持选中，不静默改写；用户可改回“自动”（保存为 `""`）或改选其他等级，保存其他字段时该值原样保留。仅在用户主动更换固定模型（`selectFixedModel`）或切换到固定模式并自动选中默认模型（`switchModelMode`，以及该操作在目录晚到后由自动选择 effect 完成的情形）时调用 `reconcileEffortForModel()`：若新模型在目录中且不支持当前非空等级（或未声明任何等级），把 `reasoningEffort` 清空为 `""`，支持则保留；新模型不在目录、目录刷新/重试、晚到的目录加载本身以及“重新读取”都不会改写已保存值（`autoSelectPendingRef` 只在显式切到固定模式且当时无目录可选项时置位）。`normalizeConfig` 会对 `reasoningEffort` 做 trim；客户端在 `reasoningEffort.length > 64` 时显示“推理等级最多 64 个字符”的内联错误与顶部校验错误并禁用保存（旧配置遗留的超长值仍保留在表单中直到用户改选）。中英文 copy 键 `distill.reasoningEffort`、`distill.reasoningEffort.auto`、`distill.reasoningEffort.hint` 由同一张表生成并校验一致。
 - **工作区知识库设置页**：`Settings → 工作区知识库`（id `personal-kb-workspaces`）列出 live `useWorkspaces` snapshot 的每个工作区（名称、路径、会话数）与一个知识库选择器（`自动` 或配置的 vault）；变更立即调用 `workspace-save` 并显示行内成功/失败反馈；页面支持刷新、空 vault 提示、无工作区提示、加载失败重试（读取超时同设置面板）。该页面只使用官方 `settings.section` / `settings.section.icon` 扩展点。
 - **工作区右键菜单**：`contextMenus` 贡献在工作区菜单中显示 `知识库（当前：…）` 子菜单；打开时通过 `workspace-read` 取最新 vault/映射，子项以 `✓` 标出当前选择，另有 `自动（按路径前缀 + 默认库）`；选择后 `workspace-save` 保存，成功通过 `contextMenus.notify` 显示 host toast，失败使用 `failureLabel`。RPC 不可用时降级为一条禁用提示项。
+- **知识库查看 / 修正 / 导出**：每张已保存的知识库卡片底部渲染“查看 / 修正”和“导出”按钮以及自动摘要路径（`<数据目录>/summary.md`）。未保存配置草稿为脏时按钮禁用并显示“保存设置后…”提示；只读 profile（无 configEditor）仍可查看/修正/导出。点击“查看 / 修正”在卡片内展开 `VaultInspector`（`data-pkb-viewer=<vaultId>`），加载 `vault-read` 后显示顶部计数（活跃/待审/总数）、生成时间、最近沉淀、摘要路径和刷新/导出 Markdown/导出 JSON/关闭按钮；两个 tab（带左右方向键/Home/End 切换）：`Markdown 摘要` 用 `<pre data-pkb-summary-content>` 展示当前 `summary.md`，若快照带 `summaryWriteError` 则以非阻断警告条显示；`条目 / 修正` 提供关键词搜索、状态与类型筛选、条目计数和列表。条目卡片显示类型/状态徽标、标题、正文、标签、置信度/证据/召回/ID/更新时间，编辑/删除按钮带条目专属 `aria-label`。点击“修正”进入行内表单（类型、状态、置信度、标题、正文、标签），客户端即时校验：标题折叠空白后 ≤160、正文 trim 后 1–8000、置信度 0–1 的有限数、标签去重后 ≤12 且每个 ≤48；非法时禁用保存并显示内联错误。标签输入若与初始展示一致，则原样发送已有标签数组（保留含逗号/换行的旧标签）；否则按逗号/中文逗号/换行解析。保存调用 `vault-entry-update`，携带加载时的 `expectedUpdatedAt` 与当前字段，直接用返回快照刷新列表/摘要/计数；`personal-kb/entry-conflict` 显示“取消修正、刷新后重试”并保留草稿。删除需点“删除”→“确认删除”（再次调用 `vault-entry-delete`），成功后刷新并显示提示；删除确认使用 `alertdialog`。编辑或动作期间，`viewerEditing`/`viewerBusy` 上报 `ConfigPanel`：筛选、刷新、关闭、切换知识库/条目、配置字段、配置页重新读取/放弃/保存以及卡片查看/导出均禁用，防止草稿或已提交操作被替代关闭入口丢弃；`beforeunload` 同时覆盖配置脏状态、条目编辑与进行中动作。编辑开始时焦点移到标题输入框，删除确认聚焦确认按钮、取消时恢复到原删除按钮；操作失败保留草稿并显示 `role=alert` 错误；加载失败有错误条与重试。
 - DSH `0.4.0-rc.1` 原生“编辑工作区…”对话框只提供名称/目录，未声明可插入字段的 slot；本插件不改 DSH UI、不写 DOM、不修改 workspace 记录，而是用上述两个官方扩展面提供等价的工作区级设置。
 
 ### 9.2 Host RPC（`/personal-kb`）
@@ -331,29 +341,62 @@ agent loop per proposed step:
 - `save`：payload 必须为 `{ config: { vaults, recall, distill } }`；先经 `validateSettingsPayload` → `resolveConfig()` 做与启动一致的跨字段校验（知识库名称格式/唯一、路径唯一、默认库数量、数值范围、`distill.modelMode` 枚举、`fixed` 必须同时有 provider/model、`provider`/`model` 成对等）。通过后调用 `configEditor.edit(entry, current => ...)`，写入 `vaults`、`recall`、`distill` 三个 section（含 `modelMode`），并删除旧配置中残留的 `daily`；由官方 ConfigEditor 做完整 schema 校验、加锁、写 profile patch 并重载；**插件不读取、过滤或重写 profile 的 cordis.patch.yml**，也不保存到 home patch 或命令行覆盖层之外的非法层。成功时返回 `{ saved: true, config: 规范化后的可编辑配置, meta }`；若目标层被更高层覆盖、entry 变化或重载失败，异常被映射为错误结果（`invalid-config` / `save-failed`）返回 Client。
 - `models`：返回 `ModelCatalogView` `{ groups, failures, default }`；同样要求 owner，并响应请求的 AbortSignal。Host 在 `installSettingsRpc` 中默认注入 `getModelCatalog = () => loadModelCatalog(ctx, logger)`（测试可通过 deps 替换）。`loadModelCatalog` 优先调用 `ctx.get('modelController').catalog()` 并经 `normalizeModelCatalog` 规范化（过滤畸形/重复分组与模型、无模型分组；保留模型描述与推理等级元数据；`default` 仅保留 provider/model 均非空的选择）；`modelController` 缺失、形状不符或抛错时回退到可选 `llm` 服务的 `listProviders()`、`listModels(provider)`、`resolveModelInfo(provider, model)`，单个服务商失败记入 `failures`，成功但无模型的服务商不进入 `groups`；`default` 来自 `agentDefaultModel.currentSelection()`。两个服务都不可用（或 `llm` 不具备列表能力）时返回 `personal-kb/models-unavailable`；目录读取抛错时返回 `personal-kb/models-failed`。`models` 只读元数据，不影响配置读写。模型目录的 `reasoning` 元数据（`efforts` 的 `id`/`name`/可选 `description` 与可选 `defaultEffort`）由 Host 的 `normalizeModelCatalog` 保留（过滤畸形/重复 effort，`efforts` 为空则省略 `reasoning`）；Client 的 `normalizeCatalog` 同样保留 `reasoning.efforts` 与 `defaultEffort`，0.2.2 起用于推理等级下拉（0.2.0 的 Client 虽从 `models` 收到这些字段但未使用）。
 - `workspace-read`：返回 `{ vaults: [{id,path,default}], assignments: Record<workspaceId, vaultId> }`；只包含仍配置的 vault 映射。`workspace-save`：payload 必须为 `{ workspaceId, vaultId }`（`vaultId: null` 表示切回自动）；校验非空字符串、live workspace 存在、vault 属于当前配置后，经适配器原子写入映射文件并触发 `onChanged`（路由 pin 失效 + 召回缓存清空），返回同样的快照。未知 workspace 映射为 `personal-kb/workspace-not-found`，未知 vault 为 `personal-kb/invalid-workspace-vault`，格式错误为 `personal-kb/invalid-workspace-payload`；未提供适配器时为 `personal-kb/workspace-unavailable`。这些端点与其他设置共用 owner-only `/personal-kb` 通道。
+- `vault-read` / `vault-entry-update` / `vault-entry-delete` / `vault-export`：owner-only，要求 `deps.vaultInspector`（`index.ts` 传入 `VaultSummaryService`；缺失时返回 `personal-kb/vault-unavailable`）。`vault-read` payload `{ vaultId }` 同步 `summary.md` 并返回 `VaultSnapshot`（vaultId、summaryPath/summaryDisplayPath、summary、entries、counts、generatedAt、lastDistillAt、updatedAt、summaryWriteError）；即使摘要写失败也返回当前数据库快照及 `summaryWriteError`。`vault-entry-update` payload `{ vaultId, entryId, expectedUpdatedAt?, patch }`（`patch` 字段集合由 `VaultSummaryService`/`KbStore` 校验；`expectedUpdatedAt` 若提供必须是有限数并与当前 `entry.updatedAt` 一致，否则 `entry-conflict`）返回新快照；`vault-entry-delete` payload `{ vaultId, entryId }` 返回新快照；`vault-export` payload `{ vaultId, format?: 'md' | 'json' | 'all' }` 返回 `{ vaultId, exportedAt, files: [{ format, path, displayPath, filename, bytes }] }`，摘要写失败时返回 `summary-write-failed`。RPC 先校验对象/非空字符串/format/expectedUpdatedAt 类型；`VaultSummaryError` 映射为 `personal-kb/vault-not-found`、`personal-kb/entry-not-found`、`personal-kb/entry-conflict`、`personal-kb/invalid-entry`、`personal-kb/invalid-export-format`、`personal-kb/invalid-vault-payload`、`personal-kb/summary-write-failed`、`personal-kb/export-write-failed`，未知异常按端点映射为 `vault-read-failed`/`entry-update-failed`/`entry-delete-failed`/`vault-export-failed`。所有路径由已保存配置中的 vault 决定，RPC 不接收路径。
 - 配置字段均为普通字段（非 volatile），所以保存后 Loader 重建插件实例：正在运行的蒸馏被中止并回写 `queued`，pending 任务/冷会话 pending 文件在下一实例 `resumePending()` 继续（见 §5）；不会出现只生效一半的 live 状态。也因为重启，保存响应可能因通道撤销而丢失：Client 会轮询 `read`，用 `meta` 规范化后比较（trim、`~`/相对路径与分隔符/大小写），直到取回与提交等价的配置才显示成功并采用 Host 的规范化值；若始终不一致则提示“未确认”并让用户用“重新读取”检查。`save` 显式成功而连接被重建立即返回时，Client 以返回的规范化配置更新基线/草稿并显示成功。
 - Client 侧镜像校验（数字范围/整数、知识库名称格式与重复、数据目录非空/重复、默认库数量、provider/model 成对、固定模式必须选择一个模型、`reasoningEffort` 最长 64 字符；`normalizeConfig` 对旧配置补出 `modelMode` 并 trim `reasoningEffort`）只用于在保存前给出即时反馈并禁用保存；Host 的 `resolveConfig` 仍是最终权威。知识库名称支持中文/Unicode，Client 与 Host 使用同一条正则 `^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$`。
 - UI 状态：加载中/加载失败+重试/读取超时（15s，可被新请求或卸载取消，只有超时进入错误状态）；无未保存更改/有未保存更改/保存中/已保存/保存失败/保存结果未确认；无法保存（缺 configEditor）时显示只读提示并禁用输入。任何编辑都会清除旧的已保存/错误消息；脏草稿点击“重新读取”先显示页面内确认条；有脏草稿时注册 `beforeunload` 提醒。校验错误显示在表单上方，并在数字/超长字段旁内联显示、设置 `aria-invalid` 与 `aria-describedby`；所有 hint 通过 id 关联，移除 vault 按钮带具体库名/序号，底部状态视觉复本对辅助技术隐藏，仅头部状态是 live region。auto/llm 模式下蒸馏卡片显示独立的隐私警示块，文案随模型来源（`follow`/`fixed`）切换，`rule` 模式不显示。模型目录有独立的加载/就绪/错误状态（`models` 请求与 `read` 并发，失败不影响保存与读取）；推理等级选项随目录状态变化（固定且可解析 → 该模型等级；follow/不可解析/目录未就绪 → 并集；无元数据 → 仅自动），已保存但不被支持的等级保留为“不可用”选项。保存成功/规范化回读确认/超时/重新读取确认/可访问性/错误重试、模型来源切换/目录分组与不可用/失败重试/隐私提示/旧配置兼容、推理等级下拉/不可用旧值保留/换模型清理/超长校验均有 `test/client.test.mjs` 覆盖。
 - `pnpm run build` 先 tsc 构建 Host，再运行 `scripts/build-client.mjs` 生成 `dist/client.js`；`tsconfig.client.json` 对 TSX 做独立类型检查（`pnpm run typecheck` 同时检查两端）。
 
-## 10. 清理与错误处理
+## 10. 自动摘要、查看、修正与导出（`kb-summary.ts`）
+
+### 10.1 文件、生命周期与写回
+
+- 摘要固定写入 `<vault.path>/summary.md`；导出写入 `<vault.path>/exports/kb-<safe vaultId>-<YYYYMMDD-HHmmss-SSS>.<md|json>`。`safeFileStem` 只保留 Unicode 字母/数字/`.`/`_`/`-`，并加 `kb-` 前缀，避免路径穿越与 Windows 保留设备名；导出前检查同名 `.md`/`.json`，同毫秒内重复导出会自动追加 `-2`、`-3` 等后缀，不覆盖已有文件。
+- `index.ts` 构造每个 `KbStore` 时传入 `onChange: () => refreshSummary(vault.id)`；`refreshSummary` 在 `try/catch` 中调用 `summaries.sync(vaultId)`，异常或快照 `summaryWriteError` 只记录 warning，不影响已提交的知识写入或插件启动。所有库创建完成后构造 `VaultSummaryService` 并调用 `syncAll()`；`syncAll()` 逐库尝试，单库失败只告警，其余库仍生成摘要。
+- 触发摘要刷新：插件启动（`syncAll`）、`kb_add`/蒸馏的 `upsert`/`upsertMany`、`markDistilled`、查看面板的 `updateEntry`/`deleteEntry`，以及每次 `vault-read`/`vault-export`（保证文件存在且与 SQLite 一致）。召回计数更新不触发摘要重写；摘要不展示 `recalled_count`/`last_recalled_at`。
+- `summary.md` 使用同目录临时文件 + `renameSync` 原子替换；临时文件带 PID/时间/随机后缀，失败时清理临时文件并把错误写入快照的 `summaryWriteError`（不回滚已提交的数据库修改，也不阻止读取/修正/删除返回当前快照）。只有导出在该警告非空时抛出 `summary-write-failed`。导出先 `sync` 再 `mkdirSync(exports, {recursive:true})` 并写文件；写失败映射为 `export-write-failed`（部分写入的文件可能留在 `exports/`）。
+- `VaultSummaryService` 持有 vault 配置与 `KbStore` 引用，不复制条目缓存。`updateEntry` 先用 `getEntry` 确认条目存在（否则 `entry-not-found`），若提供 `expectedUpdatedAt` 则要求为有限数且等于当前 `entry.updatedAt`（否则 `entry-conflict`），再校验 patch 仅含 `kind`/`title`/`content`/`tags`/`confidence`/`status`，把字段交给 `KbStore.updateEntry`（严格校验标题/内容/标签/置信度，`KbEntryValidationError` 映射为 `invalid-entry`）。`deleteEntry` 删除条目并同步；`read` 直接 `sync`；`exportVault` 校验 `format` 后先检查 `summaryWriteError` 再写出。
+- 计数：`countVaultEntries` 统计 `total = active + pending` 与各 `kind` 的 `{ active, pending, total }`；`VaultSnapshot.updatedAt` 取条目最大 `updatedAt`（空库为 `null`）。
+
+### 10.2 `summary.md` 格式与排序
+
+- 固定结构：`# 个人知识库：<vaultId>`、自动生成/修正说明、`## 概览`（自动生成时间、条目总数与活跃/待审、分类统计、最近更新、最近归档沉淀）；有内容时 `## 活跃条目`，按 `事实（fact）` → `偏好（preference）` → `流程（procedure）` → `警示（warning）` 分组；有 `pending` 时追加 `## 待审条目` 与“不参与自动召回”的提示；空库显示“当前没有知识条目”。
+- 每个条目为 `#### <title>`，随后列出置信度与证据次数、可选标签、更新时间与正文；条目之间用 `---` 分隔。组内按置信度降序、更新时间降序、ID 升序稳定排序；空分组不渲染标题。
+- 时间戳使用 Host 本地时区并附带 UTC 偏移（`YYYY-MM-DD HH:mm:ss（UTC±HH:mm）`）；文件名使用本地紧凑时间戳。摘要为确定性派生文本，不调用 LLM，不回读为知识源；直接编辑会被下一次刷新覆盖。
+
+### 10.3 JSON 导出
+
+- `buildVaultExportJson(snapshot, exportedAt)` 输出 `{ format: 'dsh-personal-kb-export/v1', exportedAt: ISO 字符串, vaultId, counts, lastDistillAt, entries }`；`entries` 为 `KnowledgeEntry` 完整字段（含 `id`、`vaultId`、`sourceSessionId`、`kind`、`title`、`content`、`tags`、`confidence`、`status`、`createdAt`、`updatedAt`、`recalledCount`、`lastRecalledAt`、`evidenceCount`）。Markdown 导出与 `summary.md` 完全相同，JSON 使用 2 空格缩进并以换行结尾。
+
+### 10.4 Client 查看器与导出入口
+
+- `client/index.tsx` 在每张知识库卡片内渲染 `VaultInspector`（详见 §9.1）。`VaultInspector` 使用 `vault-read` 的 AbortController（15s 超时）、`normalizeVaultSnapshot` 过滤畸形条目并重算计数（含 `summaryWriteError`）、`sortViewerEntries` 将活跃排在待审前并按更新时间/置信度排序；筛选完全在客户端进行。`vault-entry-update`/`vault-entry-delete` 成功后直接采用返回快照，不再额外读取；`entry-conflict` 单独提示并保留草稿，其它保存/删除/导出错误在面板内显示，编辑草稿保留以便重试；加载失败显示错误条与重试。保存表单只对标签字段做“原数组未改动则原样发送，否则解析分隔符”的处理，避免误拆分历史标签；`expectedUpdatedAt` 取自加载时条目快照。
+- 卡片“导出”调用 `vault-export {format:'all'}`，面板按钮使用 `md`/`json`；返回的 `displayPath` 以 `~/...` 显示在行内状态文本中。导出与查看都只提交 `vaultId`，不能指定磁盘路径；卡片摘要提示由当前（未保存）的 `path` 派生，仅在无脏草稿时显示实际自动摘要路径，脏草稿时改为保存提示并禁用按钮。
+
+### 10.5 与既有存储/召回的关系
+
+- 不改变 SQLite schema（仍为 v2）与召回排序；新增的 `updateEntry`/`deleteEntry` 复用现有 `knowledge_entries`/`knowledge_fts`/`vault_meta` 表，写 FTS 与计数的方式与 upsert 一致。人工修正后的条目在下一次检索立即参与排序；当前会话已缓存的召回快照仅维持到下一轮 pre-step 刷新。
+- 摘要与导出是额外的本地明文文件；卸载插件不会删除它们（与 `kb.sqlite` 相同），删除后启动/查看会重新生成摘要。插件不读取这些文件作为状态来源。
+
+## 11. 清理与错误处理
 
 - `ctx.effect` 的 disposer（`index.ts`）：`await lifecycle.dispose()` → `recall.clear()` → 依次 `store.close()`。
 - 所有 `ctx.on` / `tools.register` / `systemPrompt.context` 注册都属于插件 context，由 Cordis 卸载自动撤销。
 - 单个会话的抽取/读取/写入失败不影响其他会话；后台任务 catch 记录，不产生未处理 rejection。
 - 配置非法、SQLite 打开失败等在 `apply` 阶段抛出，插件加载失败并在日志中可见；不会带病启动。
 
-## 11. 验证与限制
+## 12. 验证与限制
 
 - 测试命令：`pnpm test`（`node --test` 自动发现 `test/*.test.mjs`）；`pnpm run build` 为 `tsc -p tsconfig.json && node scripts/build-client.mjs`；`pnpm run typecheck` 同时检查 Host 与 Client TSX。
-- 已在本地完成 SQLite/FTS5、规则与 LLM（mock stream）、pre-step→context、生命周期、Host apply 集成、中文/Unicode 知识库名称、schema v1→v2 迁移、归档沉淀模型来源（`follow`/`fixed`/旧配置推断/DSH 默认模型回退）、模型目录/`models` RPC 与推理等级下拉测试。
+- 已在本地完成 SQLite/FTS5、规则与 LLM（mock stream）、pre-step→context、生命周期、Host apply 集成、中文/Unicode 知识库名称、schema v1→v2 迁移、归档沉淀模型来源（`follow`/`fixed`/旧配置推断/DSH 默认模型回退）、模型目录/`models` RPC、推理等级下拉，以及自动摘要/查看/修正/导出（`summary.md` 生命周期、`KbStore` 变更通知、`vault-*` RPC 与 Client 查看面板）测试。
 - `dsh-personal-kb@0.1.2` 适配 DSH `0.4.0-rc.1` 时曾把 timer 服务键从 `timer` 迁移到 `std:timer`；0.2.0 移除每日检查后已不再注入或依赖 timer。其余 0.4.0 破坏面经逐项核对未触及本插件——未使用被移除的 `Workspace.path` / `Workspace.status()`，未监听 `workspace/session-stop`（改为 `{ sessionIds }`），`ctx.on`/`ctx.once` 未用布尔第三参数，未使用 `remote.*` / `connection.authentication` / `uiSession.*` 关联服务键（`:` 迁移），未调用 `ctx.agentLoop.create()`，未做 `@deepseek-ai/dsh-llm` 模块扩充声明。Host 侧 `workspaceRegistry.list()` / `sessionIds` / `getSessionHeaders()` / `archivedSessionIds` / `unarchiveSession()`、`workspace/session-archived` 与 `workspace/session-unarchiving`、`sessionQuery.readSession()`、`sessions` 服务、`agent/pre-step`、`session/disposed`、`systemPrompt.context()`、`tools.register()`、`configEditor.edit()`、`connection.rpc.handle()` 及 `agent-loop` 的 assemble → pre-step → refreshContext 顺序均对照 0.4.0-rc.1 官方类型/源码核对；Client 侧 `plugins.bundle.config`（仍以包名为 key）、`settings.section` / `settings.section.icon`、`contextMenus`（workspace target）、`contextMenu.icon`、slot `inject` 面、`locale.register/bind`、`connection.rpc.call` 与 `__ModuleLoader__.load` 同样保持兼容。0.2.0 新增的模型目录与默认模型读取通过可选的 `ctx.get('modelController')`、`ctx.get('llm')`、`ctx.get('agentDefaultModel')` 访问，不加入 `inject` 必需服务；服务缺失时按降级/不可用处理，不影响插件加载。
-- 在 `0.4.0-rc.1` 依赖集下（Node `24.22.3`，Cordis `4.3.0`，Schemastery `3.21.0`，无 `cordis-plugin-timer`）运行 `pnpm install`、`pnpm run check`（Host+Client typecheck 与全部测试）与 `pnpm run build`：全量 **120 项测试通过**，`dist/` 已按最终源码重建（包含更新后的 `dist/client.js`；不再包含 `kb-daily.*`，新增 `kb-model-catalog.*`）。
+- 在 `0.4.0-rc.1` 依赖集下（Node `24.22.3`，Cordis `4.3.0`，Schemastery `3.21.0`，无 `cordis-plugin-timer`）运行 `pnpm run check`（Host+Client typecheck 与全部测试）与 `pnpm run build`：全量 **141 项测试通过**，`dist/` 已按最终源码重建（包含更新后的 `dist/client.js`、`dist/kb-summary.*` 与更新后的 `dist/kb-store.*`/`kb-settings.*`；不再包含 `kb-daily.*`）。
+- 0.3.0 摘要/查看/导出验证：`test/summary.test.mjs` 10 项覆盖摘要格式/排序/空库、时间与路径辅助、`KbStore` 变更通知（知识/元数据触发、召回计数不触发、回调异常不破坏写入）、修正校验/FTS/计数与删除、严格标题/标签校验与含逗号标签保留、并发 `expectedUpdatedAt` 冲突、`summary.md` 启动生成与内容、查看接口修正/删除、导出 md+json/防覆盖/失败码，以及摘要写入失败时返回快照警告、导出报错；`test/settings-rpc.test.mjs` 新增 2 项覆盖 `vault-*` 端点及 expectedUpdatedAt/冲突映射；`test/plugin.test.mjs` 新增 1 项验证 `apply` 启动生成摘要与 `kb_add` 后刷新；`test/client.test.mjs` 新增 8 项覆盖卡片按钮/导出/脏配置禁用、查看面板加载/筛选/定向导出/关闭、条目表单校验与保存、删除二次确认、加载错误重试与保存失败保留草稿、摘要写失败警告、未改标签保留与单个标签长度校验、并发冲突保留草稿、导出期间锁定替代关闭入口。本机 DSH `0.4.0-rc.1` Desktop 下通过 `plugin_manager` 重载 `include:personal-kb`、刷新页面后实测：`self_default` 与 `pilot` 的查看面板正常加载摘要与条目，条目搜索/状态/类型筛选、修正并保存、删除二次确认与删除、Markdown/JSON 导出均正常；在 `pilot` 中用临时条目验证“修正 → `summary.md` 立即更新 → 删除 → 摘要恢复 8 条”，随后临时条目已删除且数据库恢复原状；导出文件写入 `~/.dsh/kb/<vault>/exports/`。未在真实 provider 上重新验证蒸馏，未在真实窗口验证磁盘/网络故障分支或并发冲突 UI（由自动化测试覆盖）。
 - 0.2.2 推理等级下拉验证：本轮为 Client-only 变更（仅 `client/index.tsx`、`test/client.test.mjs`、`dist/client.js`；Host `src/` 未改），`test/client.test.mjs` 新增 7 项，覆盖：固定模型自身 `reasoning.efforts` 及目录声明顺序、follow 模式目录并集与规范排序/未知 id、自动项与保存空值、已保存不支持/未知旧值保留并选中并标注不可用（目录刷新/重新读取/保存其他字段均不改写）、用户主动更换固定模型或切到固定模式自动选默认模型时的清理与保留、目录无 `reasoning` 元数据或目录失败时仅“自动”且已保存值保留、旧超长值校验并阻止保存、中英文文案键一致；测试使用 fake `models` 目录与 React test renderer，针对实际 `dist/client.js`。Host 的 `reasoningEffort` 语义（空值经 `llm.resolveModelInfo` 选最低等级、显式值原样传给 `llm.stream`、schema 最长 64 字符）未变，由原有 Host 测试覆盖。本机 DSH `0.4.0-rc.1` Desktop Host 下已通过 `plugin_manager` 重载 `include:personal-kb`（enabled false→true，application applied），并用 `cordis_inspect` 核对 Host Config 条目仍为 schema/加载、`Slots.listSubTree` 中 `plugins.bundle.config` 槽位的 `dsh-personal-kb` occupant `active=true`；本轮 Host 实时 schema 无新字段。未在真实窗口点击设置页、未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。
 - 0.2.0 变更验证：旧 `daily` 配置可被加载器忽略（插件正常加载，测试断言不创建任何定时器）；`resolveConfig`、Client 设置页与 RPC 接受中文知识库名称并拒绝空格、斜杠、前导符号、超长等非法名称；中文名称可用于 SQLite/FTS5 存储、工作区映射、`<knowledge-recall>`、`kb_search`/`kb_add` 输出与设置页显示；v1 数据库首次打开时自动迁移到 v2 并保留 `last_distill_at` 与知识条目。
 - 0.2.1 改名接管：把旧 id 的库用新中文名称、相同数据目录重新打开时，旧条目/FTS/会话状态/蒸馏记录归到新 id，`last_distill_at` 与 `entry_count` 保留；再次以新名称打开不会重复接管；存在多个旧 id 时保持原样；`WorkspaceVaultStore` 把旧 id 的工作区选择改写为新名称并持久化；`apply` 集成下 `kb_search` 可检索改名前的条目。`dist/client.js` 的“知识库名称”提示同步说明数据目录不变即可保留已有知识。
 - 0.2.0 模型来源更新验证：`distill.modelMode` 在 schema 中保留，缺省时按 provider/model 推断（两者都非空 → `fixed`，否则 → `follow`），`fixed` 缺路由与非法枚举被 `resolveConfig`/RPC 拒绝；`follow` 下保留的 provider/model 不参与路由；`follow` 依次使用会话最后 `request/header` 与 `agentDefaultModel.currentSelection()` 回退，`fixed` 忽略会话路由；`apply` 集成与推理等级逻辑；`normalizeModelCatalog`/`loadModelCatalog` 的 `modelController.catalog()` 优先、`llm` 回退、部分服务商失败与服务缺失；`models` RPC 的 owner 校验、正常/不可用/`models-failed` 与 `installSettingsRpc` 接线；Client 模型来源切换、目录分组与显示名、不可用模型、旧配置推断、目录失败重试不阻塞保存、空/部分失败提示、隐私提示与固定模式校验。以上均由自动化测试与 fake `modelController`/`llm`/`agentDefaultModel`（Client 使用 React test renderer）验证。
 - 此前在运行中的 Desktop Host（`0.3.0-rc.4` / `0.4.0-rc.1`）验证过：bundle 安装/重载、配置 schema 投影、`kb_search`/`kb_add` 真实工具调用；Client 重载后实时 `Slots.listSubTree` 显示 `plugins.bundle.config` slot 中 `dsh-personal-kb` occupant `active=true`；未认证探测 `/personal-kb/read` 返回 401（与缺失路由 405 区分），证明 RPC 通道已挂载且要求认证。0.2.0 在本机 DSH `0.4.0-rc.1` Desktop Host 下验证：含旧 `daily` 段的 profile 可正常加载；重载插件后实时 Config schema 已无 `daily` 且 id 模式为 `^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$`；实时工具列表只保留 `kb_search`/`kb_add`；profile 中残留的 `daily` 配置段已清理；client slot 中 `dsh-personal-kb` occupant 仍为 `active=true`。本轮模型来源更新也在本机 Desktop Host 下重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active；未在真实窗口点击设置页、未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。
-- 自动化测试覆盖：`test/workspace-routes.test.mjs` 8 项（映射持久化/清除/损坏容错、中文名称、改名工作区选择跟随、成员归属、适配器校验、路由覆盖/无 cwd/失效/悬空回退、中文路由）、`test/settings-rpc.test.mjs` 11 项（含 workspace-read/save 校验与持久化、中文名称与旧 daily 清理、显式 `follow`/`fixed` 保存与记住固定路由、`models` 端点正常/不可用/失败与 `installSettingsRpc` 接线）、`test/client.test.mjs` 30 项（含工作区设置页保存/清除/空/错/重试、中文名称显示/保存与校验、右键菜单子菜单与 toast、主按钮对比度与禁用态 CSS、模型来源切换/目录分组与显示名/旧配置推断/记住的固定路由/不可用模型/目录失败重试不阻塞保存/加载中与空/部分失败/隐私提示/中英文文案一致、推理等级下拉（固定模型等级目录顺序、follow 并集排序与未知 id、自动项与空值保存、不支持/未知旧值保留并标注不可用且刷新/重读/保存其他字段不改写、用户换模型与切 fixed 自动选默认模型时清理或保留、无 reasoning 元数据仅自动、目录失败时保留旧值、旧超长值校验阻止保存））、`test/store.test.mjs` 16 项（含中文名称库、改名接管/多旧标识保护与 v1→v2 迁移）、`test/router.test.mjs` 8 项（含中文名称规则、`modelMode` schema 保留与旧配置推断）、`test/plugin.test.mjs` 10 项（含 apply 集成的工作区选择覆盖工具与召回路由、`fixed`/`follow` 路由与 DSH 默认模型回退、中文库名流转、改名接管与工作区选择跟随）、`test/lifecycle.test.mjs` 19 项、`test/distill.test.mjs` 12 项（含 `follow`/`fixed` 路由与默认模型回退）、`test/recall.test.mjs` 2 项、`test/model-catalog.test.mjs` 4 项（目录规范化、`modelController` 优先、`llm` 回退与失败上报、服务缺失不可用）；全量 **120 项通过**。
-- 尚未在真实浏览器中逐项验证：`0.4.0-rc.1` Desktop Host 下真实鼠标点击保存、真实窗口点击设置页、真实 `modelController` 模型目录与 `models` RPC、真实 provider 的 LLM 流式抽取（只用 mock/fake stream 与真实事件形状验证；实际调用涉及真实 token 与数据外发）、真实归档/取消归档（生命周期用真实事件契约与 fake registry 验证）；图标视觉（元数据文件已提供）。设置页已在 0.4.0-rc.1 Desktop Host + 护眼暖纸主题浅色下实际核对：插件加载正常，保存按钮禁用态与启用态文字均清晰可读。模型来源/模型目录/推理等级下拉由自动化测试（fake `modelController`/`llm`/`agentDefaultModel` 与 React test renderer）覆盖，未在真实窗口验证。
-- 不做向量嵌入、不做跨库检索、不提供待审条目 approve/reject 工具、不删除会话。
+- 自动化测试覆盖：`test/workspace-routes.test.mjs` 8 项、`test/settings-rpc.test.mjs` 13 项（含 workspace-read/save、vault-read/entry-update/entry-delete/export 的 owner/payload/错误映射与不可用）、`test/client.test.mjs` 38 项（含工作区设置页、右键菜单、主题可读性、模型来源/目录与推理等级下拉，以及知识库卡片查看/导出/脏配置禁用、查看面板摘要/筛选/定向导出、条目校验保存、删除二次确认、加载失败重试与保存失败保留草稿、摘要警告、标签保留/长度、并发冲突与导出期间锁定）、`test/summary.test.mjs` 10 项、`test/store.test.mjs` 16 项、`test/router.test.mjs` 8 项、`test/plugin.test.mjs` 11 项、`test/lifecycle.test.mjs` 19 项、`test/distill.test.mjs` 12 项、`test/recall.test.mjs` 2 项、`test/model-catalog.test.mjs` 4 项；全量 **141 项通过**。
+- 0.3.0 已在真实 DSH Desktop 窗口验证设置页新交互；仍未逐项验证：真实鼠标点击保存配置、真实 `modelController` 模型目录与 `models` RPC、真实 provider 的 LLM 流式抽取（实际调用涉及真实 token 与数据外发）、真实归档/取消归档（生命周期用真实事件契约与 fake registry 验证）、图标视觉，以及导出/摘要的磁盘写失败与超时 UI（由自动化测试覆盖）。
+- 不做向量嵌入、不做跨库检索、不提供专门的待审 approve/reject 工具（可在查看/修正面板逐条改为活跃或删除）、不删除会话。

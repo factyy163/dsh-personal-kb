@@ -3,6 +3,13 @@ import path from 'node:path'
 import { resolveConfig, type ResolvedConfig } from './config.js'
 import type { KbLogger } from './kb-distill.js'
 import { loadModelCatalog, type ModelCatalogView } from './kb-model-catalog.js'
+import {
+  contractHomePath,
+  isRecord,
+  VaultSummaryError,
+  type VaultExportFormat,
+  type VaultInspectorAdapter,
+} from './kb-summary.js'
 import type { WorkspaceVaultAssignments, WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js'
 
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
@@ -12,6 +19,10 @@ export const SETTINGS_RPC_SAVE = 'save'
 export const SETTINGS_RPC_MODELS = 'models'
 export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read'
 export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save'
+export const SETTINGS_RPC_VAULT_READ = 'vault-read'
+export const SETTINGS_RPC_VAULT_ENTRY_UPDATE = 'vault-entry-update'
+export const SETTINGS_RPC_VAULT_ENTRY_DELETE = 'vault-entry-delete'
+export const SETTINGS_RPC_VAULT_EXPORT = 'vault-export'
 
 export interface SettingsRpcPeer {
   principal?: { kind?: string }
@@ -46,6 +57,8 @@ export interface SettingsRpcDeps {
   getModelCatalog?: () => Promise<ModelCatalogView | undefined>
   /** Durable per-workspace vault overrides for the workspace routing endpoints. */
   workspaceVaults?: WorkspaceVaultRpcAdapter
+  /** Vault summaries, entry corrections and exports for the viewer endpoints. */
+  vaultInspector?: VaultInspectorAdapter
   packageName?: string
   logger?: KbLogger
 }
@@ -72,10 +85,6 @@ export interface SettingsRpcContextLike {
   get?: (name: string) => unknown
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function failure(code: string, message: string): SettingsRpcResult {
   return { ok: false, error: { code, message, details: {} } }
 }
@@ -91,18 +100,6 @@ function hostMeta(): SettingsHostMeta {
     pathSeparator: path.sep,
     caseInsensitivePaths: process.platform === 'win32',
   }
-}
-
-/** Turn an absolute path under the user's home back into the portable `~/...` form. */
-function contractHomePath(value: string): string {
-  if (!path.isAbsolute(value)) return value
-  const home = homedir()
-  const relative = path.relative(home, value)
-  if (relative === '') return '~'
-  if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-    return `~/${relative.split(path.sep).join('/')}`
-  }
-  return value
 }
 
 /** The editable, home-contracted configuration returned to the Client page. */
@@ -155,6 +152,21 @@ function resolveEditableEntry(deps: SettingsRpcDeps, editor: ConfigEditorLike | 
     // Nothing else to resolve; the caller reports the unavailable state.
   }
   return undefined
+}
+
+function requireVaultPayload(payload: unknown): Record<string, unknown> {
+  if (!isRecord(payload)) {
+    throw new VaultSummaryError('invalid-vault-payload', 'Vault payload must be an object')
+  }
+  return payload
+}
+
+function requireVaultString(payload: Record<string, unknown>, field: string): string {
+  const value = payload[field]
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new VaultSummaryError('invalid-vault-payload', `${field} must be a non-empty string`)
+  }
+  return value.trim()
 }
 
 export function createSettingsRpcHandler(deps: SettingsRpcDeps): SettingsRpcHandler {
@@ -250,15 +262,64 @@ export function createSettingsRpcHandler(deps: SettingsRpcDeps): SettingsRpcHand
           return failure(code, message)
         }
       }
+      if (endpoint === SETTINGS_RPC_VAULT_READ
+        || endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE
+        || endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE
+        || endpoint === SETTINGS_RPC_VAULT_EXPORT) {
+        const inspector = deps.vaultInspector
+        if (inspector === undefined) {
+          return failure('personal-kb/vault-unavailable', 'Knowledge base viewing and export are unavailable in this profile.')
+        }
+        const body = requireVaultPayload(payload)
+        const vaultId = requireVaultString(body, 'vaultId')
+        if (endpoint === SETTINGS_RPC_VAULT_READ) {
+          return { ok: true, value: inspector.read(vaultId) }
+        }
+        if (endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE) {
+          const entryId = requireVaultString(body, 'entryId')
+          if (!isRecord(body.patch)) {
+            throw new VaultSummaryError('invalid-entry', 'Entry patch must be an object')
+          }
+          const expectedUpdatedAt = body.expectedUpdatedAt
+          if (expectedUpdatedAt !== undefined
+            && (typeof expectedUpdatedAt !== 'number' || !Number.isFinite(expectedUpdatedAt))) {
+            throw new VaultSummaryError('invalid-entry', 'expectedUpdatedAt must be a finite number')
+          }
+          return {
+            ok: true,
+            value: inspector.updateEntry(vaultId, entryId, body.patch, expectedUpdatedAt as number | undefined),
+          }
+        }
+        if (endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE) {
+          const entryId = requireVaultString(body, 'entryId')
+          return { ok: true, value: inspector.deleteEntry(vaultId, entryId) }
+        }
+        const rawFormat = body.format === undefined ? 'all' : body.format
+        if (rawFormat !== 'md' && rawFormat !== 'json' && rawFormat !== 'all') {
+          throw new VaultSummaryError('invalid-export-format', 'Export format must be md, json or all')
+        }
+        return { ok: true, value: inspector.exportVault(vaultId, rawFormat as VaultExportFormat) }
+      }
       return failure('personal-kb/unknown-method', `Unknown settings method: ${String(endpoint)}`)
     } catch (error) {
       if (signal.aborted) throw error
       const message = errorMessage(error)
       deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`)
+      if (error instanceof VaultSummaryError) {
+        return failure(`personal-kb/${error.code}`, message)
+      }
       const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
         ? `personal-kb/${String(endpoint)}-failed`
         : endpoint === SETTINGS_RPC_MODELS
         ? 'personal-kb/models-failed'
+        : endpoint === SETTINGS_RPC_VAULT_READ
+        ? 'personal-kb/vault-read-failed'
+        : endpoint === SETTINGS_RPC_VAULT_ENTRY_UPDATE
+        ? 'personal-kb/entry-update-failed'
+        : endpoint === SETTINGS_RPC_VAULT_ENTRY_DELETE
+        ? 'personal-kb/entry-delete-failed'
+        : endpoint === SETTINGS_RPC_VAULT_EXPORT
+        ? 'personal-kb/vault-export-failed'
         : endpoint === SETTINGS_RPC_SAVE
         ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('recall.') || message.includes('vault '))
           ? 'personal-kb/invalid-config'
@@ -288,6 +349,7 @@ export function installSettingsRpc(
   options: {
     workspaceVaults?: WorkspaceVaultRpcAdapter
     getModelCatalog?: () => Promise<ModelCatalogView | undefined>
+    vaultInspector?: VaultInspectorAdapter
   } = {},
 ): void {
   if (typeof ctx.inject !== 'function') return
@@ -303,6 +365,7 @@ export function installSettingsRpc(
         getConfig,
         getModelCatalog: options.getModelCatalog ?? (() => loadModelCatalog(ctx, logger)),
         workspaceVaults: options.workspaceVaults,
+        vaultInspector: options.vaultInspector,
         logger,
       })
     } catch (error) {

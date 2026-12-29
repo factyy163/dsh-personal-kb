@@ -179,6 +179,83 @@ const COPY = [
     ['workspace.menuLabel', 'Knowledge base ({current})', '知识库（当前：{current}）'],
     ['workspace.menuAuto', 'Automatic (path prefixes + default)', '自动（按路径前缀 + 默认库）'],
     ['workspace.menuReadFailed', 'Knowledge bases are unavailable', '知识库暂时不可用'],
+    ['vault.view', 'View / edit', '查看 / 修正'],
+    ['vault.export', 'Export', '导出'],
+    ['vault.viewHint', 'Open the generated Markdown summary and correct entries.', '打开自动生成的 Markdown 摘要并修正条目。'],
+    ['vault.exportHint', 'Write Markdown and JSON copies to the exports folder inside this vault.', '将 Markdown 与 JSON 副本写入该知识库目录下的 exports 文件夹。'],
+    ['vault.summaryHint', 'Auto-generated summary: {path}', '自动生成摘要：{path}'],
+    ['vault.saveFirstHint', 'Save settings to view, edit or export this knowledge base.', '保存设置后可查看、修正或导出该知识库。'],
+    ['vault.exporting', 'Exporting…', '导出中…'],
+    ['vault.exportSuccess', 'Exported to: {paths}', '已导出到：{paths}'],
+    ['vault.exportFailed', 'Export failed: {message}', '导出失败：{message}'],
+    ['viewer.title', 'Knowledge base: {vault}', '知识库：{vault}'],
+    ['viewer.loading', 'Loading knowledge base…', '正在读取知识库…'],
+    ['viewer.loadTimeout', 'Loading the knowledge base timed out. Try again.', '读取知识库超时，请重试。'],
+    ['viewer.loadFailed', 'Could not load the knowledge base: {message}', '无法读取知识库：{message}'],
+    ['viewer.close', 'Close', '关闭'],
+    ['viewer.refresh', 'Refresh', '刷新'],
+    ['viewer.exportMd', 'Export Markdown', '导出 Markdown'],
+    ['viewer.exportJson', 'Export JSON', '导出 JSON'],
+    ['viewer.tabSummary', 'Markdown summary', 'Markdown 摘要'],
+    ['viewer.tabEntries', 'Entries / correction', '条目 / 修正'],
+    ['viewer.tabsLabel', 'Knowledge base views', '知识库视图'],
+    ['viewer.summaryPath', 'Auto-generated file: {path}', '自动生成文件：{path}'],
+    ['viewer.summaryHint', 'This summary is rebuilt from the entries below after every change. Correct entries under “Entries / correction”; summary.md updates automatically.', '摘要根据下方条目自动生成，并在每次变更后刷新。请在“条目 / 修正”中修改条目，summary.md 会自动更新。'],
+    ['viewer.summaryLabel', 'Markdown summary content', 'Markdown 摘要内容'],
+    ['viewer.generatedAt', 'Generated {time}', '生成于 {time}'],
+    ['viewer.lastDistill', 'Last distillation {time}', '最近沉淀 {time}'],
+    ['viewer.lastDistillNever', 'Last distillation: never', '最近沉淀：尚未进行'],
+    ['viewer.counts', '{active} active · {pending} pending · {total} total', '活跃 {active} · 待审 {pending} · 共 {total} 条'],
+    ['viewer.updatedAt', 'Updated {time}', '更新于 {time}'],
+    ['viewer.searchPlaceholder', 'Filter by title, content or tag', '按标题、内容或标签筛选'],
+    ['viewer.searchLabel', 'Filter entries', '筛选条目'],
+    ['viewer.filterStatus', 'Status', '状态'],
+    ['viewer.filterKind', 'Kind', '类型'],
+    ['viewer.filterAll', 'All', '全部'],
+    ['viewer.statusActive', 'Active', '活跃'],
+    ['viewer.statusPending', 'Pending', '待审'],
+    ['viewer.kind.fact', 'Fact', '事实'],
+    ['viewer.kind.preference', 'Preference', '偏好'],
+    ['viewer.kind.procedure', 'Procedure', '流程'],
+    ['viewer.kind.warning', 'Warning', '警示'],
+    ['viewer.showing', 'Showing {shown} of {total}', '显示 {shown} / {total} 条'],
+    ['viewer.entriesEmpty', 'No entries yet. Add knowledge with kb_add or archive a session.', '还没有知识条目。可通过 kb_add 添加知识，或归档会话自动沉淀。'],
+    ['viewer.entriesNoMatch', 'No entries match the current filters.', '没有符合筛选条件的条目。'],
+    ['viewer.entriesLabel', 'Knowledge entries', '知识条目'],
+    ['viewer.edit', 'Edit', '修正'],
+    ['viewer.delete', 'Delete', '删除'],
+    ['viewer.editEntryLabel', 'Edit entry: {title}', '修正条目：{title}'],
+    ['viewer.deleteEntryLabel', 'Delete entry: {title}', '删除条目：{title}'],
+    ['viewer.deleteConfirm', 'Confirm delete', '确认删除'],
+    ['viewer.deleteWarning', 'Delete “{title}”? It will be removed from recall immediately and cannot be restored.', '删除“{title}”？该条目将立即从召回中移除，且无法恢复。'],
+    ['viewer.cancel', 'Cancel', '取消'],
+    ['viewer.save', 'Save correction', '保存修正'],
+    ['viewer.saving', 'Saving…', '保存中…'],
+    ['viewer.deleting', 'Deleting…', '删除中…'],
+    ['viewer.refreshing', 'Refreshing…', '刷新中…'],
+    ['viewer.exporting', 'Exporting…', '导出中…'],
+    ['viewer.saved', 'Saved. The summary has been updated.', '已保存，摘要已更新。'],
+    ['viewer.savedWithSummaryWarning', 'Saved, but summary.md could not be refreshed.', '已保存，但 summary.md 未能刷新。'],
+    ['viewer.deleted', 'Deleted. The summary has been updated.', '已删除，摘要已更新。'],
+    ['viewer.deletedWithSummaryWarning', 'Deleted, but summary.md could not be refreshed.', '已删除，但 summary.md 未能刷新。'],
+    ['viewer.summaryWriteFailed', 'The knowledge base is available, but summary.md could not be refreshed: {message}', '知识库可用，但 summary.md 未能刷新：{message}'],
+    ['viewer.conflict', 'This entry changed in the meantime. Cancel editing, refresh the list, and apply your correction again.', '该条目在此期间已被修改。请取消修正、刷新列表后重新修改。'],
+    ['viewer.actionFailed', 'Action failed: {message}', '操作失败：{message}'],
+    ['viewer.exportSuccess', 'Exported to: {paths}', '已导出到：{paths}'],
+    ['viewer.kindField', 'Kind', '类型'],
+    ['viewer.statusField', 'Status', '状态'],
+    ['viewer.confidenceField', 'Confidence (0–1)', '置信度（0–1）'],
+    ['viewer.titleField', 'Title', '标题'],
+    ['viewer.titleHint', 'Leave blank to derive it from the content.', '留空时自动从内容生成。'],
+    ['viewer.contentField', 'Content', '内容'],
+    ['viewer.tagsField', 'Tags (comma-separated, max 12)', '标签（逗号分隔，最多 12 个）'],
+    ['viewer.entryMeta', 'Confidence {confidence} · evidence {evidence} · recalled {recalled}× · ID {id}', '置信度 {confidence} · 证据 {evidence} · 召回 {recalled} 次 · ID {id}'],
+    ['viewer.entryEditorLabel', 'Edit entry', '修正条目'],
+    ['viewer.errorTitle', 'Title must be at most 160 characters.', '标题最多 160 个字符。'],
+    ['viewer.errorContent', 'Content cannot be empty and must be at most 8000 characters.', '内容不能为空，且最多 8000 个字符。'],
+    ['viewer.errorConfidence', 'Confidence must be a number between 0 and 1.', '置信度必须是 0 到 1 之间的数字。'],
+    ['viewer.errorTags', 'Use at most 12 tags.', '标签最多 12 个。'],
+    ['viewer.errorTagLength', 'Each tag must be at most 48 characters.', '每个标签最多 48 个字符。'],
 ];
 const EN = Object.fromEntries(COPY.map(([key, en]) => [key, en]));
 const ZH = Object.fromEntries(COPY.map(([key, , zh]) => [key, zh]));
@@ -295,11 +372,65 @@ textarea.pkb-input { resize: vertical; min-height: 68px; line-height: 1.6; }
 .pkb-row-status.is-success { color: var(--dsw-alias-state-success-primary); }
 .pkb-row-status.is-error { color: var(--dsw-alias-state-error-primary); }
 .pkb-row-status.is-info { color: var(--dsw-alias-label-secondary); }
+.pkb-vault-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 0.5px solid var(--dsw-alias-border-l1); }
+.pkb-vault-tools-hint { margin: 0; flex: 1 1 240px; min-width: 0; font-size: 11.5px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-vault-notice { margin: 0; font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }
+.pkb-vault-notice.is-success { color: var(--dsw-alias-state-success-primary); }
+.pkb-vault-notice.is-error { color: var(--dsw-alias-state-error-primary); }
+.pkb-viewer { border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pkb-viewer-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px 12px; }
+.pkb-viewer-title-wrap { min-width: 0; display: flex; flex-direction: column; gap: 2px; flex: 1 1 220px; }
+.pkb-viewer-title { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.pkb-viewer-meta { margin: 0; font-size: 11.5px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-viewer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pkb-tabs { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px; border: 0.5px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-base); align-self: flex-start; max-width: 100%; }
+.pkb-tab { appearance: none; border: 0; background: transparent; color: var(--dsw-alias-label-secondary); border-radius: calc(var(--dsw-radius-md) - 1px); min-height: 28px; padding: 3px 10px; font-size: 12px; line-height: 1.5; cursor: pointer; white-space: nowrap; }
+.pkb-tab:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.pkb-tab.is-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.pkb-tab:disabled { opacity: 0.45; cursor: not-allowed; }
+.pkb-tab:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-link)); outline-offset: 2px; }
+.pkb-viewer-path { margin: 0; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-viewer-path code, .pkb-vault-tools-hint code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 11.5px; color: var(--dsw-alias-label-primary); }
+.pkb-viewer-panel { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pkb-summary-pre { margin: 0; padding: 10px 12px; max-height: 440px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 12px; line-height: 1.6; tab-size: 2; }
+.pkb-viewer-banner { margin: 0; padding: 7px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-base); font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-viewer-banner.is-success { color: var(--dsw-alias-state-success-primary); }
+.pkb-viewer-banner.is-error { color: var(--dsw-alias-state-error-primary); border-color: var(--dsw-alias-state-error-primary); }
+.pkb-viewer-banner.is-warning { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); }
+.pkb-viewer-banner p { margin: 0; }
+.pkb-viewer-banner .pkb-confirm-actions { margin-top: 8px; }
+.pkb-viewer-toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 10px; }
+.pkb-viewer-toolbar .pkb-field { flex: 1 1 190px; }
+.pkb-viewer-toolbar .pkb-field.pkb-filter-narrow { flex: 0 1 140px; }
+.pkb-entry-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
+.pkb-entry-summary p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.pkb-entry-list { display: flex; flex-direction: column; gap: 10px; max-height: 560px; overflow: auto; padding-right: 2px; }
+.pkb-entry { border: 0.5px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-base); padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; }
+.pkb-entry.is-editing { border-color: var(--dsw-alias-border-l4); }
+.pkb-entry-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.pkb-entry-title-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.pkb-entry-title { font-size: 13px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.pkb-entry-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pkb-entry-content { margin: 0; font-size: 12.5px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dsw-alias-label-primary); }
+.pkb-entry-meta { margin: 0; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-entry-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.pkb-tag { font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); border: 0.5px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-badge.is-pending { color: var(--dsw-alias-state-warn-primary); border-color: var(--dsw-alias-state-warn-primary); }
+.pkb-badge.is-active { color: var(--dsw-alias-state-success-primary); }
+.pkb-entry-form { display: flex; flex-direction: column; gap: 10px; padding-top: 2px; }
+.pkb-entry-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pkb-entry-confirm { border: 1px solid var(--dsw-alias-state-error-primary); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--dsw-alias-bg-layer-1); }
+.pkb-entry-confirm p { margin: 0; font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.pkb-viewer-empty { margin: 0; padding: 18px 10px; text-align: center; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); border: 1px dashed var(--dsw-alias-border-l2); border-radius: 8px; }
 @media (max-width: 560px) {
   .pkb-card { padding: 12px; }
   .pkb-actions { width: 100%; justify-content: flex-start; }
   .pkb-status { max-width: 100%; flex-basis: 100%; }
   .pkb-workspace-row { grid-template-columns: 1fr; align-items: stretch; }
+  .pkb-viewer { padding: 10px; }
+  .pkb-entry-list { max-height: none; overflow: visible; }
+  .pkb-summary-pre { max-height: 320px; }
+  .pkb-viewer-actions { width: 100%; }
 }
 @media (pointer: coarse) {
   .pkb-input, .pkb-btn { font-size: 16px; }
@@ -695,6 +826,193 @@ function validateDraft(draft, t) {
         problems.push(t('error.maxLength', { label: t('distill.reasoningEffort'), max: 64 }));
     return problems;
 }
+const ENTRY_KINDS = ['fact', 'preference', 'procedure', 'warning'];
+const ENTRY_KIND_COPY = {
+    fact: 'viewer.kind.fact',
+    preference: 'viewer.kind.preference',
+    procedure: 'viewer.kind.procedure',
+    warning: 'viewer.kind.warning',
+};
+function formatLocalTime(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+        return '—';
+    const date = new Date(value);
+    const pad = (part) => String(part).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+function displayVaultChildPath(vaultPath, child) {
+    const base = trimString(vaultPath);
+    return base === '' ? child : `${base.replace(/[\\/]+$/, '')}/${child}`;
+}
+function normalizeVaultEntry(raw) {
+    if (raw === null || typeof raw !== 'object')
+        return null;
+    const id = trimString(raw.id);
+    if (id === '')
+        return null;
+    const kind = ENTRY_KINDS.includes(raw.kind) ? raw.kind : 'fact';
+    const status = raw.status === 'pending' ? 'pending' : 'active';
+    const createdAt = typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt) ? raw.createdAt : 0;
+    const updatedAt = typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) ? raw.updatedAt : createdAt;
+    const confidence = typeof raw.confidence === 'number' && Number.isFinite(raw.confidence) ? raw.confidence : 0;
+    return {
+        id,
+        kind,
+        title: typeof raw.title === 'string' ? raw.title : '',
+        content: typeof raw.content === 'string' ? raw.content : '',
+        tags: Array.isArray(raw.tags) ? raw.tags.filter((tag) => typeof tag === 'string') : [],
+        confidence,
+        status,
+        createdAt,
+        updatedAt,
+        recalledCount: typeof raw.recalledCount === 'number' && Number.isFinite(raw.recalledCount) ? raw.recalledCount : 0,
+        evidenceCount: typeof raw.evidenceCount === 'number' && Number.isFinite(raw.evidenceCount) ? raw.evidenceCount : 1,
+    };
+}
+function normalizeVaultSnapshot(raw) {
+    const source = raw !== null && typeof raw === 'object' ? raw : {};
+    const entries = [];
+    if (Array.isArray(source.entries)) {
+        for (const candidate of source.entries) {
+            const entry = normalizeVaultEntry(candidate);
+            if (entry !== null)
+                entries.push(entry);
+        }
+    }
+    const active = entries.filter(entry => entry.status === 'active').length;
+    const pending = entries.filter(entry => entry.status === 'pending').length;
+    const newest = entries.reduce((latest, entry) => Math.max(latest, entry.updatedAt), 0);
+    const summaryPath = typeof source.summaryPath === 'string' ? source.summaryPath : '';
+    const summaryDisplayPath = typeof source.summaryDisplayPath === 'string' && source.summaryDisplayPath !== ''
+        ? source.summaryDisplayPath
+        : summaryPath;
+    return {
+        vaultId: trimString(source.vaultId),
+        summaryPath,
+        summaryDisplayPath,
+        summary: typeof source.summary === 'string' ? source.summary : '',
+        entries,
+        counts: { total: active + pending, active, pending },
+        generatedAt: typeof source.generatedAt === 'number' && Number.isFinite(source.generatedAt) ? source.generatedAt : 0,
+        lastDistillAt: typeof source.lastDistillAt === 'number' && Number.isFinite(source.lastDistillAt) ? source.lastDistillAt : null,
+        updatedAt: typeof source.updatedAt === 'number' && Number.isFinite(source.updatedAt)
+            ? source.updatedAt
+            : (newest > 0 ? newest : null),
+        summaryWriteError: typeof source.summaryWriteError === 'string' && source.summaryWriteError !== ''
+            ? source.summaryWriteError
+            : null,
+    };
+}
+function normalizeVaultExportFiles(raw) {
+    if (!Array.isArray(raw))
+        return [];
+    const files = [];
+    for (const item of raw) {
+        if (item === null || typeof item !== 'object')
+            continue;
+        const format = item.format === 'json' ? 'json' : item.format === 'md' ? 'md' : null;
+        if (format === null)
+            continue;
+        const pathValue = typeof item.path === 'string' ? item.path : '';
+        const filename = typeof item.filename === 'string' ? item.filename : '';
+        const displayPath = typeof item.displayPath === 'string' && item.displayPath !== ''
+            ? item.displayPath
+            : (pathValue !== '' ? pathValue : filename);
+        if (displayPath === '')
+            continue;
+        files.push({
+            format,
+            path: pathValue,
+            displayPath,
+            filename,
+            bytes: typeof item.bytes === 'number' && Number.isFinite(item.bytes) ? item.bytes : 0,
+        });
+    }
+    return files;
+}
+function formatExportPaths(files) {
+    return files.map(file => file.displayPath).join(' · ');
+}
+function parseEntryTags(text) {
+    if (typeof text !== 'string')
+        return [];
+    const seen = new Set();
+    const tags = [];
+    for (const raw of text.split(/[,，\n]/)) {
+        const tag = raw.trim().replace(/^#+/, '');
+        if (tag === '')
+            continue;
+        const key = tag.toLowerCase();
+        if (seen.has(key))
+            continue;
+        seen.add(key);
+        tags.push(tag);
+    }
+    return tags;
+}
+function entryDraftFromEntry(entry) {
+    return {
+        kind: entry.kind,
+        status: entry.status,
+        title: entry.title,
+        content: entry.content,
+        tags: entry.tags.join(', '),
+        confidence: String(entry.confidence),
+        updatedAt: entry.updatedAt,
+        originalTags: [...entry.tags],
+    };
+}
+function resolveDraftTags(draft) {
+    const original = Array.isArray(draft.originalTags) ? draft.originalTags : [];
+    // Preserve stored tags that the user did not touch, including unusual tags
+    // with commas or newlines that the simple comma-separated field cannot express.
+    if (typeof draft.tags === 'string' && draft.tags === original.join(', '))
+        return [...original];
+    return parseEntryTags(draft.tags);
+}
+function validateEntryDraft(draft, t) {
+    const errors = {};
+    const title = typeof draft.title === 'string' ? draft.title.trim().replace(/\s+/g, ' ') : '';
+    if (title.length > 160)
+        errors.title = t('viewer.errorTitle');
+    const content = typeof draft.content === 'string' ? draft.content.trim() : '';
+    if (content === '' || content.length > 8000)
+        errors.content = t('viewer.errorContent');
+    const rawConfidence = typeof draft.confidence === 'string' ? draft.confidence.trim() : '';
+    const confidence = Number(rawConfidence);
+    if (rawConfidence === '' || !Number.isFinite(confidence) || confidence < 0 || confidence > 1) {
+        errors.confidence = t('viewer.errorConfidence');
+    }
+    const tags = resolveDraftTags(draft);
+    if (tags.length > 12)
+        errors.tags = t('viewer.errorTags');
+    else if (tags.some(tag => tag.length > 48))
+        errors.tags = t('viewer.errorTagLength');
+    return errors;
+}
+function sortViewerEntries(entries) {
+    return [...entries].sort((left, right) => (left.status === right.status ? 0 : left.status === 'active' ? -1 : 1)
+        || right.updatedAt - left.updatedAt
+        || right.confidence - left.confidence
+        || left.id.localeCompare(right.id));
+}
+async function exportVaultFiles(call, vaultId, format, signal) {
+    try {
+        if (typeof call !== 'function')
+            return { ok: false, error: '' };
+        const result = await call('vault-export', { vaultId, format }, signal);
+        if (!result || result.ok !== true) {
+            return { ok: false, error: cleanErrorMessage(result?.error?.message) };
+        }
+        const files = normalizeVaultExportFiles(result.value?.files);
+        if (files.length === 0)
+            return { ok: false, error: '' };
+        return { ok: true, files };
+    }
+    catch (error) {
+        return { ok: false, error: cleanErrorMessage(error instanceof Error ? error.message : String(error)) };
+    }
+}
 function Switch(props) {
     const { checked, onChange, label, disabled, describedBy } = props;
     return (React.createElement("button", { type: "button", role: "switch", "aria-checked": checked === true, "aria-label": label, "aria-describedby": describedBy, className: `pkb-switch${checked === true ? ' is-on' : ''}`, disabled: disabled, "data-pkb-toggle": checked === true ? 'on' : 'off', onClick: () => onChange(!(checked === true)) },
@@ -912,6 +1230,12 @@ function ConfigPanel(props) {
     const [saving, setSaving] = React.useState(false);
     const [message, setMessage] = React.useState(null);
     const [models, setModels] = React.useState(initialModelsState);
+    const [viewerVaultId, setViewerVaultId] = React.useState(null);
+    const [viewerEditing, setViewerEditing] = React.useState(false);
+    const [viewerBusy, setViewerBusy] = React.useState(false);
+    const [exportingVaultId, setExportingVaultId] = React.useState(null);
+    const [vaultNotices, setVaultNotices] = React.useState({});
+    const exportAbortRef = React.useRef(null);
     const uid = React.useId();
     const reload = React.useCallback(async () => {
         abortRef.current?.abort();
@@ -924,6 +1248,10 @@ function ConfigPanel(props) {
             controller.abort();
         }, readTimeoutRef.current);
         setConfirmReload(false);
+        setViewerVaultId(null);
+        setViewerEditing(false);
+        setViewerBusy(false);
+        setVaultNotices({});
         setPhase('loading');
         setLoadError('');
         setMessage(null);
@@ -1010,12 +1338,14 @@ function ConfigPanel(props) {
             mountedRef.current = false;
             abortRef.current?.abort();
             modelsAbortRef.current?.abort();
+            exportAbortRef.current?.abort();
         };
     }, [reload, loadModels]);
     const problems = draft !== null ? validateDraft(draft, t) : [];
     const dirty = draft !== null && baseline !== null && JSON.stringify(draft) !== JSON.stringify(baseline);
-    const disabled = saving || !savable || phase !== 'ready';
-    const canSave = phase === 'ready' && draft !== null && savable && !saving && dirty && problems.length === 0;
+    const viewerLocked = viewerEditing || viewerBusy;
+    const disabled = saving || !savable || phase !== 'ready' || viewerLocked;
+    const canSave = phase === 'ready' && draft !== null && savable && !saving && !viewerLocked && dirty && problems.length === 0;
     const distillModelMode = draft?.distill?.modelMode === 'fixed' ? 'fixed' : 'follow';
     const distillProvider = trimString(draft?.distill?.provider);
     const distillModel = trimString(draft?.distill?.model);
@@ -1039,7 +1369,7 @@ function ConfigPanel(props) {
         ? t('error.maxLength', { label: t('distill.reasoningEffort'), max: 64 })
         : null;
     React.useEffect(() => {
-        if (!dirty || typeof window === 'undefined' || typeof window.addEventListener !== 'function')
+        if ((!dirty && !viewerLocked) || typeof window === 'undefined' || typeof window.addEventListener !== 'function')
             return undefined;
         const warn = (event) => {
             event.preventDefault();
@@ -1047,7 +1377,7 @@ function ConfigPanel(props) {
         };
         window.addEventListener('beforeunload', warn);
         return () => window.removeEventListener('beforeunload', warn);
-    }, [dirty]);
+    }, [dirty, viewerLocked]);
     // A fixed route without a saved selection picks the catalog default (when
     // present) or the first catalog model, including after a late/retried load.
     React.useEffect(() => {
@@ -1162,12 +1492,56 @@ function ConfigPanel(props) {
         });
         setMessage(null);
     };
+    const toggleViewer = (vaultId) => {
+        if (viewerLocked)
+            return;
+        setViewerVaultId(previous => previous === vaultId ? null : vaultId);
+    };
+    const exportVault = async (vaultId) => {
+        if (dirty || saving || phase !== 'ready' || exportingVaultId !== null || viewerLocked)
+            return;
+        const tt = tRef.current;
+        const controller = new AbortController();
+        exportAbortRef.current?.abort();
+        exportAbortRef.current = controller;
+        setExportingVaultId(vaultId);
+        setVaultNotices(previous => {
+            if (!(vaultId in previous))
+                return previous;
+            const next = { ...previous };
+            delete next[vaultId];
+            return next;
+        });
+        const outcome = await exportVaultFiles(callRef.current, vaultId, 'all', controller.signal);
+        if (!mountedRef.current || controller.signal.aborted)
+            return;
+        if (exportAbortRef.current === controller)
+            exportAbortRef.current = null;
+        if (outcome.ok === true) {
+            setVaultNotices(previous => ({
+                ...previous,
+                [vaultId]: { kind: 'success', text: tt('vault.exportSuccess', { paths: formatExportPaths(outcome.files) }) },
+            }));
+        }
+        else {
+            const failureText = tt('vault.exportFailed', { message: ('error' in outcome ? outcome.error : '') || tt('error.unknown') });
+            setVaultNotices(previous => ({
+                ...previous,
+                [vaultId]: { kind: 'error', text: failureText },
+            }));
+        }
+        setExportingVaultId(null);
+    };
     const discard = () => {
         if (baseline === null || saving)
             return;
         autoSelectPendingRef.current = false;
         setDraft(clone(baseline));
         setConfirmReload(false);
+        setViewerVaultId(null);
+        setViewerEditing(false);
+        setViewerBusy(false);
+        setVaultNotices({});
         setMessage(null);
     };
     const submit = async () => {
@@ -1220,6 +1594,10 @@ function ConfigPanel(props) {
             autoSelectPendingRef.current = false;
             setBaseline(clone(canonical));
             setDraft(clone(canonical));
+            setViewerVaultId(null);
+            setViewerEditing(false);
+            setViewerBusy(false);
+            setVaultNotices({});
             if (acceptedMeta !== null)
                 setHostMeta(acceptedMeta);
             setConfirmReload(false);
@@ -1246,6 +1624,10 @@ function ConfigPanel(props) {
                         autoSelectPendingRef.current = false;
                         setBaseline(clone(actual));
                         setDraft(clone(actual));
+                        setViewerVaultId(null);
+                        setViewerEditing(false);
+                        setViewerBusy(false);
+                        setVaultNotices({});
                         setSavable(result.value?.savable !== false);
                         setConfirmReload(false);
                         setMessage({ kind: 'success', text: tt('state.saved') });
@@ -1286,16 +1668,16 @@ function ConfigPanel(props) {
     }
     const headerActions = (React.createElement("div", { className: "pkb-actions" },
         statusText ? (statusKind === 'error' ? (React.createElement("span", { className: "pkb-status is-error", role: "alert" }, statusText)) : (React.createElement("span", { className: `pkb-status${statusKind === 'success' ? ' is-success' : statusKind === 'dirty' ? ' is-dirty' : ''}`, role: "status", "aria-live": "polite" }, statusText))) : null,
-        phase === 'ready' ? (React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "reload", title: t('action.reloadHint'), disabled: saving || phase !== 'ready', onClick: () => { if (dirty)
+        phase === 'ready' ? (React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "reload", title: t('action.reloadHint'), disabled: saving || phase !== 'ready' || viewerLocked, onClick: () => { if (dirty)
                 setConfirmReload(true);
             else
                 void reload(); } }, t('action.reload'))) : null,
-        React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "discard", disabled: !dirty || saving || phase !== 'ready', onClick: discard }, t('action.discard')),
+        React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "discard", disabled: !dirty || saving || phase !== 'ready' || viewerLocked, onClick: discard }, t('action.discard')),
         React.createElement("button", { type: "button", className: "pkb-btn pkb-primary", "data-pkb-action": "save", disabled: !canSave, onClick: () => { void submit(); } }, saving ? t('action.saving') : t('action.save'))));
     const footerActions = (React.createElement("div", { className: "pkb-footer" },
         React.createElement("span", { className: `pkb-status${statusKind === 'error' ? ' is-error' : statusKind === 'success' ? ' is-success' : statusKind === 'dirty' ? ' is-dirty' : ''}`, "aria-hidden": "true" }, statusText),
         React.createElement("div", { className: "pkb-footer-actions" },
-            React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "discard-footer", disabled: !dirty || saving || phase !== 'ready', onClick: discard }, t('action.discard')),
+            React.createElement("button", { type: "button", className: "pkb-btn", "data-pkb-action": "discard-footer", disabled: !dirty || saving || phase !== 'ready' || viewerLocked, onClick: discard }, t('action.discard')),
             React.createElement("button", { type: "button", className: "pkb-btn pkb-primary", "data-pkb-action": "save-footer", disabled: !canSave, onClick: () => { void submit(); } }, saving ? t('action.saving') : t('action.save')))));
     return (React.createElement("div", { className: "pkb-root", "data-plugin-root": "dsh-personal-kb-settings", "aria-busy": saving },
         React.createElement("style", null, CSS),
@@ -1331,18 +1713,33 @@ function ConfigPanel(props) {
                 React.createElement("p", { className: "pkb-hint" }, t('vault.hint')),
                 React.createElement("p", { className: "pkb-hint", "data-pkb-workspace-hint": "" }, t('settings.workspaceHint')),
                 draft.vaults.length === 0 ? React.createElement("p", { className: "pkb-empty" }, t('vault.empty')) : null,
-                draft.vaults.map((vault, index) => (React.createElement("div", { className: "pkb-vault", key: index, "data-pkb-vault": index },
-                    React.createElement("div", { className: "pkb-vault-head" },
-                        React.createElement("div", { className: "pkb-vault-title" },
-                            React.createElement("span", { className: "pkb-vault-index" }, t('vault.unnamed', { index: index + 1 })),
-                            vault.default === true ? React.createElement("span", { className: "pkb-badge" }, t('vault.default')) : null),
-                        React.createElement("button", { type: "button", className: "pkb-link pkb-danger", "data-pkb-action": "remove-vault", disabled: disabled, "aria-label": t('vault.removeLabel', { index: index + 1, name: vault.id || t('vault.unnamed', { index: index + 1 }) }), onClick: () => removeVault(index) }, t('action.remove'))),
-                    React.createElement("div", { className: "pkb-grid" },
-                        React.createElement(TextField, { label: t('vault.id'), hint: t('vault.id.hint'), value: vault.id, disabled: disabled, dataField: `vault.${index}.id`, placeholder: "my-project / \u6211\u7684\u77E5\u8BC6\u5E93", onChange: (value) => updateVault(index, { id: value }) }),
-                        React.createElement(TextField, { label: t('vault.path'), hint: t('vault.path.hint'), value: vault.path, disabled: disabled, dataField: `vault.${index}.path`, placeholder: "~/.dsh/kb/my-project", onChange: (value) => updateVault(index, { path: value }) }),
-                        React.createElement(BooleanField, { label: t('vault.default'), hint: t('vault.default.hint'), value: vault.default, disabled: disabled, dataField: `vault.${index}.default`, onChange: (next) => setDefaultVault(index, next) }),
-                        React.createElement("div", { className: "pkb-wide" },
-                            React.createElement(LinesField, { label: t('vault.match'), hint: t('vault.match.hint'), value: vault.match, disabled: disabled, dataField: `vault.${index}.match`, placeholder: "~/Documents/my-project", onChange: (next) => updateVault(index, { match: next }) }))))))),
+                draft.vaults.map((vault, index) => {
+                    const viewerOpen = viewerVaultId === vault.id;
+                    const notice = vaultNotices[vault.id];
+                    const vaultActionsDisabled = saving || phase !== 'ready' || dirty;
+                    const exporting = exportingVaultId === vault.id;
+                    const viewerId = `${uid}-vault-viewer-${index}`;
+                    return (React.createElement("div", { className: "pkb-vault", key: index, "data-pkb-vault": index },
+                        React.createElement("div", { className: "pkb-vault-head" },
+                            React.createElement("div", { className: "pkb-vault-title" },
+                                React.createElement("span", { className: "pkb-vault-index" }, t('vault.unnamed', { index: index + 1 })),
+                                vault.default === true ? React.createElement("span", { className: "pkb-badge" }, t('vault.default')) : null),
+                            React.createElement("button", { type: "button", className: "pkb-link pkb-danger", "data-pkb-action": "remove-vault", disabled: disabled, "aria-label": t('vault.removeLabel', { index: index + 1, name: vault.id || t('vault.unnamed', { index: index + 1 }) }), onClick: () => removeVault(index) }, t('action.remove'))),
+                        React.createElement("div", { className: "pkb-grid" },
+                            React.createElement(TextField, { label: t('vault.id'), hint: t('vault.id.hint'), value: vault.id, disabled: disabled, dataField: `vault.${index}.id`, placeholder: "my-project / \u6211\u7684\u77E5\u8BC6\u5E93", onChange: (value) => updateVault(index, { id: value }) }),
+                            React.createElement(TextField, { label: t('vault.path'), hint: t('vault.path.hint'), value: vault.path, disabled: disabled, dataField: `vault.${index}.path`, placeholder: "~/.dsh/kb/my-project", onChange: (value) => updateVault(index, { path: value }) }),
+                            React.createElement(BooleanField, { label: t('vault.default'), hint: t('vault.default.hint'), value: vault.default, disabled: disabled, dataField: `vault.${index}.default`, onChange: (next) => setDefaultVault(index, next) }),
+                            React.createElement("div", { className: "pkb-wide" },
+                                React.createElement(LinesField, { label: t('vault.match'), hint: t('vault.match.hint'), value: vault.match, disabled: disabled, dataField: `vault.${index}.match`, placeholder: "~/Documents/my-project", onChange: (next) => updateVault(index, { match: next }) }))),
+                        React.createElement("div", { className: "pkb-vault-tools" },
+                            React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "view-vault", "data-pkb-vault-id": vault.id, "aria-expanded": viewerOpen, "aria-controls": viewerOpen ? viewerId : undefined, title: t('vault.viewHint'), disabled: vaultActionsDisabled || viewerLocked, onClick: () => toggleViewer(vault.id) }, t('vault.view')),
+                            React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "export-vault", "data-pkb-vault-id": vault.id, title: t('vault.exportHint'), disabled: vaultActionsDisabled || exportingVaultId !== null || viewerLocked, onClick: () => { void exportVault(vault.id); } }, exporting ? t('vault.exporting') : t('vault.export')),
+                            React.createElement("p", { className: "pkb-vault-tools-hint", "data-pkb-summary-hint": index }, dirty
+                                ? t('vault.saveFirstHint')
+                                : t('vault.summaryHint', { path: displayVaultChildPath(vault.path, 'summary.md') }))),
+                        notice ? (React.createElement("p", { className: `pkb-vault-notice is-${notice.kind}`, role: notice.kind === 'error' ? 'alert' : 'status', "data-pkb-vault-notice": index }, notice.text)) : null,
+                        viewerOpen ? (React.createElement(VaultInspector, { key: vault.id, id: viewerId, vaultId: vault.id, call: callRef.current, t: t, onEditingChange: setViewerEditing, onBusyChange: setViewerBusy, onClose: () => { setViewerEditing(false); setViewerBusy(false); setViewerVaultId(null); } })) : null));
+                })),
             ['recall', 'distill'].map(section => (React.createElement("section", { className: "pkb-card", key: section, "aria-labelledby": `${uid}-${section}`, "data-pkb-section": section },
                 React.createElement("div", { className: "pkb-card-head" },
                     React.createElement("h4", { id: `${uid}-${section}` }, t(`${section}.title`))),
@@ -1355,6 +1752,441 @@ function ConfigPanel(props) {
                         distillModelMode === 'fixed' ? (React.createElement(ModelSelectField, { value: { provider: distillProvider, model: distillModel }, models: models, error: distillModelError, disabled: disabled, t: t, onChange: selectFixedModel, onRefresh: () => { void loadModels(); }, onRetry: () => { void loadModels(); } })) : null,
                         React.createElement(ReasoningEffortField, { label: t('distill.reasoningEffort'), hint: t('distill.reasoningEffort.hint'), value: reasoningEffort, efforts: reasoningEfforts, error: reasoningEffortError, disabled: disabled, t: t, onChange: selectReasoningEffort }))) : null))))))),
             footerActions)) : null));
+}
+/**
+ * Inline viewer for one saved vault: generated Markdown summary on the first
+ * tab, searchable entries with correction/delete controls on the second. Every
+ * mutation returns a fresh Host snapshot so the summary and counts stay in sync.
+ */
+function VaultInspector(props) {
+    const { vaultId, onClose, id } = props;
+    const callRef = React.useRef(props.call);
+    callRef.current = props.call;
+    const t = props.t;
+    const tRef = React.useRef(t);
+    tRef.current = t;
+    const mountedRef = React.useRef(true);
+    const loadAbortRef = React.useRef(null);
+    const actionAbortRef = React.useRef(null);
+    const onEditingChangeRef = React.useRef(props.onEditingChange);
+    onEditingChangeRef.current = props.onEditingChange;
+    const onBusyChangeRef = React.useRef(props.onBusyChange);
+    onBusyChangeRef.current = props.onBusyChange;
+    const titleInputRef = React.useRef(null);
+    const confirmDeleteRef = React.useRef(null);
+    const editButtonRefs = React.useRef({});
+    const deleteButtonRefs = React.useRef({});
+    const editReturnFocusRef = React.useRef(null);
+    const deleteReturnFocusRef = React.useRef(null);
+    const summaryTabRef = React.useRef(null);
+    const entriesTabRef = React.useRef(null);
+    const [phase, setPhase] = React.useState('loading');
+    const [loadError, setLoadError] = React.useState('');
+    const [snapshot, setSnapshot] = React.useState(null);
+    const [tab, setTab] = React.useState('summary');
+    const [query, setQuery] = React.useState('');
+    const [statusFilter, setStatusFilter] = React.useState('all');
+    const [kindFilter, setKindFilter] = React.useState('all');
+    const [busy, setBusy] = React.useState(null);
+    const [message, setMessage] = React.useState(null);
+    const [editingId, setEditingId] = React.useState(null);
+    const [editDraft, setEditDraft] = React.useState(null);
+    const [deleteConfirmId, setDeleteConfirmId] = React.useState(null);
+    const uid = React.useId();
+    const load = React.useCallback(async (mode) => {
+        loadAbortRef.current?.abort();
+        const controller = new AbortController();
+        loadAbortRef.current = controller;
+        if (mode === 'initial') {
+            setPhase('loading');
+            setLoadError('');
+            setMessage(null);
+        }
+        else {
+            setBusy('refreshing');
+            setMessage({ kind: 'info', text: tRef.current('viewer.refreshing') });
+        }
+        let timedOut = false;
+        const timer = setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+        }, 15000);
+        try {
+            const call = callRef.current;
+            if (typeof call !== 'function')
+                throw new Error(tRef.current('error.unknown'));
+            const result = await call('vault-read', { vaultId }, controller.signal);
+            if (!mountedRef.current || controller !== loadAbortRef.current)
+                return;
+            if (timedOut || controller.signal.aborted)
+                throw new Error(tRef.current('viewer.loadTimeout'));
+            if (!result || result.ok !== true) {
+                throw new Error(cleanErrorMessage(result?.error?.message) || tRef.current('error.unknown'));
+            }
+            setSnapshot(normalizeVaultSnapshot(result.value));
+            setPhase('ready');
+            setEditingId(null);
+            setEditDraft(null);
+            setDeleteConfirmId(null);
+            if (mode === 'refresh')
+                setMessage(null);
+        }
+        catch (error) {
+            if (!mountedRef.current || controller !== loadAbortRef.current)
+                return;
+            if (controller.signal.aborted && !timedOut)
+                return;
+            const text = timedOut
+                ? tRef.current('viewer.loadTimeout')
+                : cleanErrorMessage(error instanceof Error ? error.message : String(error)) || tRef.current('error.unknown');
+            if (mode === 'refresh') {
+                setMessage({ kind: 'error', text: tRef.current('viewer.actionFailed', { message: text }) });
+            }
+            else {
+                setLoadError(text);
+                setPhase('error');
+            }
+        }
+        finally {
+            clearTimeout(timer);
+            if (mountedRef.current && controller === loadAbortRef.current) {
+                setBusy(current => current === 'refreshing' ? null : current);
+            }
+        }
+    }, [vaultId]);
+    React.useEffect(() => {
+        mountedRef.current = true;
+        void load('initial');
+        return () => {
+            mountedRef.current = false;
+            loadAbortRef.current?.abort();
+            actionAbortRef.current?.abort();
+        };
+    }, [load]);
+    React.useEffect(() => {
+        onEditingChangeRef.current?.(editingId !== null);
+        return () => {
+            if (editingId !== null)
+                onEditingChangeRef.current?.(false);
+        };
+    }, [editingId]);
+    React.useEffect(() => {
+        onBusyChangeRef.current?.(busy !== null);
+        return () => {
+            if (busy !== null)
+                onBusyChangeRef.current?.(false);
+        };
+    }, [busy]);
+    React.useEffect(() => {
+        if (editingId !== null) {
+            titleInputRef.current?.focus?.();
+            return;
+        }
+        const target = editReturnFocusRef.current;
+        editReturnFocusRef.current = null;
+        if (target !== null)
+            editButtonRefs.current[target]?.focus?.();
+    }, [editingId]);
+    React.useEffect(() => {
+        if (deleteConfirmId !== null) {
+            confirmDeleteRef.current?.focus?.();
+            return;
+        }
+        const target = deleteReturnFocusRef.current;
+        deleteReturnFocusRef.current = null;
+        if (target !== null)
+            deleteButtonRefs.current[target]?.focus?.();
+    }, [deleteConfirmId]);
+    const refresh = () => {
+        if (busy !== null || editingId !== null)
+            return;
+        void load('refresh');
+    };
+    const startEdit = (entry) => {
+        if (busy !== null)
+            return;
+        setEditingId(entry.id);
+        setEditDraft(entryDraftFromEntry(entry));
+        setDeleteConfirmId(null);
+        setMessage(null);
+    };
+    const cancelEdit = () => {
+        if (busy !== null)
+            return;
+        editReturnFocusRef.current = editingId;
+        setEditingId(null);
+        setEditDraft(null);
+        setMessage(null);
+    };
+    const updateEdit = (field, value) => {
+        setEditDraft(previous => previous === null ? previous : { ...previous, [field]: value });
+    };
+    const saveEdit = async (entryId) => {
+        if (busy !== null || editDraft === null || editingId !== entryId)
+            return;
+        const tt = tRef.current;
+        if (Object.keys(validateEntryDraft(editDraft, tt)).length > 0)
+            return;
+        actionAbortRef.current?.abort();
+        const controller = new AbortController();
+        actionAbortRef.current = controller;
+        setBusy('saving');
+        setMessage({ kind: 'info', text: tt('viewer.saving') });
+        try {
+            const call = callRef.current;
+            if (typeof call !== 'function')
+                throw new Error(tt('error.unknown'));
+            const result = await call('vault-entry-update', {
+                vaultId,
+                entryId,
+                expectedUpdatedAt: editDraft.updatedAt,
+                patch: {
+                    kind: editDraft.kind,
+                    status: editDraft.status,
+                    title: editDraft.title,
+                    content: editDraft.content,
+                    tags: resolveDraftTags(editDraft),
+                    confidence: Number(editDraft.confidence),
+                },
+            }, controller.signal);
+            if (!mountedRef.current || controller.signal.aborted)
+                return;
+            if (!result || result.ok !== true) {
+                if (result?.error?.code === 'personal-kb/entry-conflict') {
+                    setMessage({ kind: 'error', text: tt('viewer.conflict') });
+                    return;
+                }
+                throw new Error(cleanErrorMessage(result?.error?.message) || tt('error.unknown'));
+            }
+            const next = normalizeVaultSnapshot(result.value);
+            setSnapshot(next);
+            setEditingId(null);
+            setEditDraft(null);
+            setDeleteConfirmId(null);
+            setMessage(next.summaryWriteError !== null
+                ? { kind: 'info', text: tt('viewer.savedWithSummaryWarning') }
+                : { kind: 'success', text: tt('viewer.saved') });
+        }
+        catch (error) {
+            if (!mountedRef.current || controller.signal.aborted)
+                return;
+            setMessage({
+                kind: 'error',
+                text: tt('viewer.actionFailed', {
+                    message: cleanErrorMessage(error instanceof Error ? error.message : String(error)) || tt('error.unknown'),
+                }),
+            });
+        }
+        finally {
+            if (mountedRef.current)
+                setBusy(current => current === 'saving' ? null : current);
+        }
+    };
+    const deleteEntry = async (entryId) => {
+        if (busy !== null)
+            return;
+        const tt = tRef.current;
+        actionAbortRef.current?.abort();
+        const controller = new AbortController();
+        actionAbortRef.current = controller;
+        setBusy('deleting');
+        setMessage({ kind: 'info', text: tt('viewer.deleting') });
+        try {
+            const call = callRef.current;
+            if (typeof call !== 'function')
+                throw new Error(tt('error.unknown'));
+            const result = await call('vault-entry-delete', { vaultId, entryId }, controller.signal);
+            if (!mountedRef.current || controller.signal.aborted)
+                return;
+            if (!result || result.ok !== true) {
+                throw new Error(cleanErrorMessage(result?.error?.message) || tt('error.unknown'));
+            }
+            const next = normalizeVaultSnapshot(result.value);
+            setSnapshot(next);
+            setEditingId(null);
+            setEditDraft(null);
+            setDeleteConfirmId(null);
+            setMessage(next.summaryWriteError !== null
+                ? { kind: 'info', text: tt('viewer.deletedWithSummaryWarning') }
+                : { kind: 'success', text: tt('viewer.deleted') });
+        }
+        catch (error) {
+            if (!mountedRef.current || controller.signal.aborted)
+                return;
+            setMessage({
+                kind: 'error',
+                text: tt('viewer.actionFailed', {
+                    message: cleanErrorMessage(error instanceof Error ? error.message : String(error)) || tt('error.unknown'),
+                }),
+            });
+        }
+        finally {
+            if (mountedRef.current)
+                setBusy(current => current === 'deleting' ? null : current);
+        }
+    };
+    const exportSummary = async (format) => {
+        if (busy !== null || editingId !== null)
+            return;
+        const tt = tRef.current;
+        actionAbortRef.current?.abort();
+        const controller = new AbortController();
+        actionAbortRef.current = controller;
+        setBusy('exporting');
+        setMessage({ kind: 'info', text: tt('viewer.exporting') });
+        const outcome = await exportVaultFiles(callRef.current, vaultId, format, controller.signal);
+        if (!mountedRef.current || controller.signal.aborted)
+            return;
+        if (outcome.ok === true) {
+            setMessage({ kind: 'success', text: tt('viewer.exportSuccess', { paths: formatExportPaths(outcome.files) }) });
+        }
+        else {
+            const failureText = tt('viewer.actionFailed', { message: ('error' in outcome ? outcome.error : '') || tt('error.unknown') });
+            setMessage({ kind: 'error', text: failureText });
+        }
+        setBusy(current => current === 'exporting' ? null : current);
+    };
+    const allEntries = snapshot?.entries ?? [];
+    const sortedEntries = sortViewerEntries(allEntries);
+    const normalizedQuery = query.trim().toLowerCase();
+    const filteredEntries = sortedEntries.filter(entry => {
+        if (statusFilter !== 'all' && entry.status !== statusFilter)
+            return false;
+        if (kindFilter !== 'all' && entry.kind !== kindFilter)
+            return false;
+        if (normalizedQuery === '')
+            return true;
+        return entry.title.toLowerCase().includes(normalizedQuery)
+            || entry.content.toLowerCase().includes(normalizedQuery)
+            || entry.tags.some(tag => tag.toLowerCase().includes(normalizedQuery));
+    });
+    const editErrors = editingId !== null && editDraft !== null ? validateEntryDraft(editDraft, t) : {};
+    const hasEditErrors = Object.keys(editErrors).length > 0;
+    const filtersDisabled = editingId !== null || busy !== null;
+    const selectTab = (next) => {
+        setTab(next);
+        const target = next === 'summary' ? summaryTabRef.current : entriesTabRef.current;
+        target?.focus?.();
+    };
+    const onTabKeyDown = (event, current) => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End')
+            return;
+        event.preventDefault();
+        let next = current === 'summary' ? 'entries' : 'summary';
+        if (event.key === 'Home')
+            next = 'summary';
+        if (event.key === 'End')
+            next = 'entries';
+        selectTab(next);
+    };
+    return (React.createElement("div", { id: id, className: "pkb-viewer", "data-pkb-viewer": vaultId, "data-pkb-viewer-phase": phase },
+        React.createElement("div", { className: "pkb-viewer-head" },
+            React.createElement("div", { className: "pkb-viewer-title-wrap" },
+                React.createElement("h5", { className: "pkb-viewer-title" }, t('viewer.title', { vault: vaultId })),
+                snapshot !== null ? (React.createElement(React.Fragment, null,
+                    React.createElement("p", { className: "pkb-viewer-meta", "data-pkb-viewer-counts": "" },
+                        t('viewer.counts', { active: snapshot.counts.active, pending: snapshot.counts.pending, total: snapshot.counts.total }),
+                        ' · ',
+                        t('viewer.generatedAt', { time: formatLocalTime(snapshot.generatedAt) })),
+                    React.createElement("p", { className: "pkb-viewer-meta" }, snapshot.lastDistillAt
+                        ? t('viewer.lastDistill', { time: formatLocalTime(snapshot.lastDistillAt) })
+                        : t('viewer.lastDistillNever')))) : null),
+            React.createElement("div", { className: "pkb-viewer-actions" },
+                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "refresh-viewer", disabled: phase !== 'ready' || busy !== null || editingId !== null, onClick: refresh }, busy === 'refreshing' ? t('viewer.refreshing') : t('viewer.refresh')),
+                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "export-viewer-md", disabled: phase !== 'ready' || busy !== null || editingId !== null, onClick: () => { void exportSummary('md'); } }, t('viewer.exportMd')),
+                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "export-viewer-json", disabled: phase !== 'ready' || busy !== null || editingId !== null, onClick: () => { void exportSummary('json'); } }, t('viewer.exportJson')),
+                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "close-viewer", disabled: busy !== null || editingId !== null, onClick: onClose }, t('viewer.close')))),
+        phase === 'loading' ? React.createElement("p", { className: "pkb-loading", role: "status", "data-pkb-viewer-loading": "" }, t('viewer.loading')) : null,
+        phase === 'error' ? (React.createElement("div", { className: "pkb-banner is-error", role: "alert", "data-pkb-error": "vault-viewer" },
+            React.createElement("p", null, t('viewer.loadFailed', { message: loadError || t('error.unknown') })),
+            React.createElement("div", null,
+                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "retry-viewer", onClick: () => { void load('initial'); } }, t('action.retry'))))) : null,
+        phase === 'ready' && snapshot !== null ? (React.createElement(React.Fragment, null,
+            snapshot.summaryWriteError !== null ? (React.createElement("div", { className: "pkb-viewer-banner is-warning", role: "status", "data-pkb-viewer-summary-warning": "" }, t('viewer.summaryWriteFailed', { message: snapshot.summaryWriteError }))) : null,
+            message !== null ? (React.createElement("div", { className: `pkb-viewer-banner is-${message.kind}`, role: message.kind === 'error' ? 'alert' : 'status', "aria-live": message.kind === 'error' ? undefined : 'polite', "data-pkb-viewer-message": message.kind }, message.text)) : null,
+            React.createElement("div", { className: "pkb-tabs", role: "tablist", "aria-label": t('viewer.tabsLabel') },
+                React.createElement("button", { type: "button", role: "tab", ref: summaryTabRef, tabIndex: tab === 'summary' ? 0 : -1, id: `${uid}-tab-summary`, "aria-selected": tab === 'summary', "aria-controls": `${uid}-panel-summary`, className: `pkb-tab${tab === 'summary' ? ' is-active' : ''}`, "data-pkb-action": "viewer-tab-summary", "data-pkb-viewer-tab": "summary", onKeyDown: (event) => onTabKeyDown(event, 'summary'), onClick: () => selectTab('summary') }, t('viewer.tabSummary')),
+                React.createElement("button", { type: "button", role: "tab", ref: entriesTabRef, tabIndex: tab === 'entries' ? 0 : -1, id: `${uid}-tab-entries`, "aria-selected": tab === 'entries', "aria-controls": `${uid}-panel-entries`, className: `pkb-tab${tab === 'entries' ? ' is-active' : ''}`, "data-pkb-action": "viewer-tab-entries", "data-pkb-viewer-tab": "entries", onKeyDown: (event) => onTabKeyDown(event, 'entries'), onClick: () => selectTab('entries') }, t('viewer.tabEntries'))),
+            tab === 'summary' ? (React.createElement("div", { className: "pkb-viewer-panel", role: "tabpanel", id: `${uid}-panel-summary`, "aria-labelledby": `${uid}-tab-summary`, "data-pkb-viewer-panel": "summary" },
+                React.createElement("p", { className: "pkb-viewer-path", "data-pkb-summary-path": "" }, t('viewer.summaryPath', { path: snapshot.summaryDisplayPath })),
+                React.createElement("p", { className: "pkb-hint" }, t('viewer.summaryHint')),
+                React.createElement("pre", { className: "pkb-summary-pre", "data-pkb-summary-content": "", "aria-label": t('viewer.summaryLabel') }, snapshot.summary))) : (React.createElement("div", { className: "pkb-viewer-panel", role: "tabpanel", id: `${uid}-panel-entries`, "aria-labelledby": `${uid}-tab-entries`, "data-pkb-viewer-panel": "entries" },
+                React.createElement("div", { className: "pkb-viewer-toolbar" },
+                    React.createElement("div", { className: "pkb-field" },
+                        React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-entry-search` }, t('viewer.searchLabel')),
+                        React.createElement("input", { id: `${uid}-entry-search`, className: "pkb-input", type: "search", value: query, placeholder: t('viewer.searchPlaceholder'), disabled: filtersDisabled, "data-pkb-entry-search": "", onChange: (event) => setQuery(event.target.value) })),
+                    React.createElement("div", { className: "pkb-field pkb-filter-narrow" },
+                        React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-entry-status` }, t('viewer.filterStatus')),
+                        React.createElement("select", { id: `${uid}-entry-status`, className: "pkb-input", value: statusFilter, disabled: filtersDisabled, "data-pkb-entry-filter-status": "", onChange: (event) => setStatusFilter(event.target.value) },
+                            React.createElement("option", { value: "all" }, t('viewer.filterAll')),
+                            React.createElement("option", { value: "active" }, t('viewer.statusActive')),
+                            React.createElement("option", { value: "pending" }, t('viewer.statusPending')))),
+                    React.createElement("div", { className: "pkb-field pkb-filter-narrow" },
+                        React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-entry-kind` }, t('viewer.filterKind')),
+                        React.createElement("select", { id: `${uid}-entry-kind`, className: "pkb-input", value: kindFilter, disabled: filtersDisabled, "data-pkb-entry-filter-kind": "", onChange: (event) => setKindFilter(event.target.value) },
+                            React.createElement("option", { value: "all" }, t('viewer.filterAll')),
+                            ENTRY_KINDS.map(kind => React.createElement("option", { key: kind, value: kind }, t(ENTRY_KIND_COPY[kind])))))),
+                React.createElement("div", { className: "pkb-entry-summary" },
+                    React.createElement("p", { "data-pkb-entry-count": "" }, t('viewer.showing', { shown: filteredEntries.length, total: allEntries.length }))),
+                allEntries.length === 0 ? (React.createElement("p", { className: "pkb-viewer-empty" }, t('viewer.entriesEmpty'))) : filteredEntries.length === 0 ? (React.createElement("p", { className: "pkb-viewer-empty" }, t('viewer.entriesNoMatch'))) : (React.createElement("div", { className: "pkb-entry-list", role: "list", "aria-label": t('viewer.entriesLabel') }, filteredEntries.map(entry => {
+                    const editing = editingId === entry.id && editDraft !== null;
+                    const confirmingDelete = deleteConfirmId === entry.id;
+                    return (React.createElement("div", { className: `pkb-entry${editing ? ' is-editing' : ''}`, role: "listitem", key: entry.id, "data-pkb-entry-id": entry.id, "data-pkb-entry-status": entry.status, "data-pkb-entry-kind": entry.kind },
+                        React.createElement("div", { className: "pkb-entry-head" },
+                            React.createElement("div", { className: "pkb-entry-title-wrap" },
+                                React.createElement("span", { className: "pkb-badge" }, t(ENTRY_KIND_COPY[entry.kind])),
+                                React.createElement("span", { className: `pkb-badge ${entry.status === 'pending' ? 'is-pending' : 'is-active'}` }, t(entry.status === 'pending' ? 'viewer.statusPending' : 'viewer.statusActive')),
+                                !editing ? React.createElement("span", { className: "pkb-entry-title" }, entry.title || '—') : null),
+                            !editing ? (React.createElement("div", { className: "pkb-entry-actions" },
+                                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "edit-entry", ref: (node) => { editButtonRefs.current[entry.id] = node; }, "aria-label": t('viewer.editEntryLabel', { title: entry.title || '—' }), disabled: busy !== null || editingId !== null, onClick: () => startEdit(entry) }, t('viewer.edit')),
+                                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small pkb-danger", "data-pkb-action": "delete-entry", ref: (node) => { deleteButtonRefs.current[entry.id] = node; }, "aria-label": t('viewer.deleteEntryLabel', { title: entry.title || '—' }), disabled: busy !== null || editingId !== null, onClick: () => { deleteReturnFocusRef.current = null; setDeleteConfirmId(entry.id); setMessage(null); } }, t('viewer.delete')))) : null),
+                        editing && editDraft !== null ? (React.createElement("div", { className: "pkb-entry-form", "data-pkb-entry-editor": entry.id },
+                            React.createElement("div", { className: "pkb-grid" },
+                                React.createElement("div", { className: "pkb-field", "data-pkb-entry-field": "kind" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-kind` }, t('viewer.kindField')),
+                                    React.createElement("select", { id: `${uid}-${entry.id}-kind`, className: "pkb-input", value: editDraft.kind, disabled: busy !== null, "data-pkb-entry-input": "kind", onChange: (event) => updateEdit('kind', event.target.value) }, ENTRY_KINDS.map(kind => React.createElement("option", { key: kind, value: kind }, t(ENTRY_KIND_COPY[kind]))))),
+                                React.createElement("div", { className: "pkb-field", "data-pkb-entry-field": "status" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-status` }, t('viewer.statusField')),
+                                    React.createElement("select", { id: `${uid}-${entry.id}-status`, className: "pkb-input", value: editDraft.status, disabled: busy !== null, "data-pkb-entry-input": "status", onChange: (event) => updateEdit('status', event.target.value) },
+                                        React.createElement("option", { value: "active" }, t('viewer.statusActive')),
+                                        React.createElement("option", { value: "pending" }, t('viewer.statusPending')))),
+                                React.createElement("div", { className: "pkb-field", "data-pkb-entry-field": "confidence" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-confidence` }, t('viewer.confidenceField')),
+                                    React.createElement("input", { id: `${uid}-${entry.id}-confidence`, className: "pkb-input", type: "number", min: 0, max: 1, step: 0.01, inputMode: "decimal", value: editDraft.confidence, disabled: busy !== null, "aria-invalid": editErrors.confidence ? true : undefined, "aria-describedby": editErrors.confidence ? `${uid}-${entry.id}-confidence-error` : undefined, "data-pkb-entry-input": "confidence", onChange: (event) => updateEdit('confidence', event.target.value) }),
+                                    editErrors.confidence ? (React.createElement("p", { id: `${uid}-${entry.id}-confidence-error`, className: "pkb-field-error", role: "alert" }, editErrors.confidence)) : null),
+                                React.createElement("div", { className: "pkb-field pkb-wide", "data-pkb-entry-field": "title" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-title` }, t('viewer.titleField')),
+                                    React.createElement("input", { ref: titleInputRef, id: `${uid}-${entry.id}-title`, className: "pkb-input", type: "text", value: editDraft.title, disabled: busy !== null, spellCheck: false, "aria-invalid": editErrors.title ? true : undefined, "aria-describedby": editErrors.title ? `${uid}-${entry.id}-title-error` : undefined, "data-pkb-entry-input": "title", onChange: (event) => updateEdit('title', event.target.value) }),
+                                    React.createElement("p", { className: "pkb-hint" }, t('viewer.titleHint')),
+                                    editErrors.title ? (React.createElement("p", { id: `${uid}-${entry.id}-title-error`, className: "pkb-field-error", role: "alert" }, editErrors.title)) : null),
+                                React.createElement("div", { className: "pkb-field pkb-wide", "data-pkb-entry-field": "content" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-content` }, t('viewer.contentField')),
+                                    React.createElement("textarea", { id: `${uid}-${entry.id}-content`, className: "pkb-input", rows: 6, value: editDraft.content, disabled: busy !== null, spellCheck: false, "aria-invalid": editErrors.content ? true : undefined, "aria-describedby": editErrors.content ? `${uid}-${entry.id}-content-error` : undefined, "data-pkb-entry-input": "content", onChange: (event) => updateEdit('content', event.target.value) }),
+                                    editErrors.content ? (React.createElement("p", { id: `${uid}-${entry.id}-content-error`, className: "pkb-field-error", role: "alert" }, editErrors.content)) : null),
+                                React.createElement("div", { className: "pkb-field pkb-wide", "data-pkb-entry-field": "tags" },
+                                    React.createElement("label", { className: "pkb-label", htmlFor: `${uid}-${entry.id}-tags` }, t('viewer.tagsField')),
+                                    React.createElement("input", { id: `${uid}-${entry.id}-tags`, className: "pkb-input", type: "text", value: editDraft.tags, disabled: busy !== null, spellCheck: false, "aria-invalid": editErrors.tags ? true : undefined, "aria-describedby": editErrors.tags ? `${uid}-${entry.id}-tags-error` : undefined, "data-pkb-entry-input": "tags", onChange: (event) => updateEdit('tags', event.target.value) }),
+                                    editErrors.tags ? (React.createElement("p", { id: `${uid}-${entry.id}-tags-error`, className: "pkb-field-error", role: "alert" }, editErrors.tags)) : null)),
+                            React.createElement("div", { className: "pkb-entry-footer" },
+                                React.createElement("button", { type: "button", className: "pkb-btn pkb-primary pkb-btn-small", "data-pkb-action": "save-entry", disabled: busy !== null || hasEditErrors, onClick: () => { void saveEdit(entry.id); } }, busy === 'saving' ? t('viewer.saving') : t('viewer.save')),
+                                React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "cancel-edit-entry", disabled: busy !== null, onClick: cancelEdit }, t('viewer.cancel'))))) : (React.createElement(React.Fragment, null,
+                            React.createElement("p", { className: "pkb-entry-content" }, entry.content),
+                            entry.tags.length > 0 ? (React.createElement("div", { className: "pkb-entry-tags" }, entry.tags.map(tag => React.createElement("span", { className: "pkb-tag", key: tag }, tag)))) : null,
+                            React.createElement("p", { className: "pkb-entry-meta", title: entry.id },
+                                t('viewer.entryMeta', {
+                                    confidence: entry.confidence.toFixed(2),
+                                    evidence: entry.evidenceCount,
+                                    recalled: entry.recalledCount,
+                                    id: entry.id.slice(0, 8),
+                                }),
+                                ' · ',
+                                t('viewer.updatedAt', { time: formatLocalTime(entry.updatedAt) })),
+                            confirmingDelete ? (React.createElement("div", { className: "pkb-entry-confirm", role: "alertdialog", "aria-modal": "false", "aria-label": t('viewer.deleteConfirm') },
+                                React.createElement("p", null, t('viewer.deleteWarning', { title: entry.title || '—' })),
+                                React.createElement("div", { className: "pkb-entry-footer" },
+                                    React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small pkb-danger", "data-pkb-action": "confirm-delete-entry", ref: confirmDeleteRef, disabled: busy !== null, onClick: () => { void deleteEntry(entry.id); } }, busy === 'deleting' ? t('viewer.deleting') : t('viewer.deleteConfirm')),
+                                    React.createElement("button", { type: "button", className: "pkb-btn pkb-btn-small", "data-pkb-action": "cancel-delete-entry", disabled: busy !== null, onClick: () => { deleteReturnFocusRef.current = entry.id; setDeleteConfirmId(null); } }, t('viewer.cancel'))))) : null))));
+                }))))))) : null));
 }
 function BookIcon(props) {
     const size = typeof props?.size === 'number' ? props.size : 16;

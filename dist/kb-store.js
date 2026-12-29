@@ -5,6 +5,13 @@ import { DatabaseSync } from 'node:sqlite';
 export const ENTRY_KINDS = ['fact', 'preference', 'procedure', 'warning'];
 export const ENTRY_STATUSES = ['active', 'pending'];
 const SCHEMA_VERSION = 2;
+/** A correction failed validation before any database write happened. */
+export class KbEntryValidationError extends Error {
+    constructor(message) {
+        super(message);
+        this.name = 'KbEntryValidationError';
+    }
+}
 const CJK_STOP_PHRASES = /(?:如何|怎么|怎样|什么|哪些|哪个|是否|可以|请问|一下|这个|那个|我们|你们|他们|需要|关于|对于|有没有|为什么|在哪里|帮我|请教|麻烦)\s*/g;
 const EN_STOP_WORDS = /\b(?:the|a|an|and|or|but|how|what|which|who|where|when|why|is|are|was|were|be|been|being|to|of|in|on|at|for|from|by|with|about|as|it|this|that|these|those|i|me|my|we|our|you|your|do|does|did|can|could|should|would|will|please|tell|show|find|give|explain|help)\b/gi;
 const URL_PATTERN = /https?:\/\/\S+/gi;
@@ -290,12 +297,14 @@ export class KbStore {
     filePath;
     db;
     now;
+    onChange;
     closed = false;
     adoptedVaultIdValue;
     constructor(vaultId, filePath, options = {}) {
         this.vaultId = vaultId;
         this.filePath = path.resolve(filePath);
         this.now = options.now ?? Date.now;
+        this.onChange = options.onChange;
         mkdirSync(path.dirname(this.filePath), { recursive: true });
         this.db = new DatabaseSync(this.filePath);
         try {
@@ -459,6 +468,15 @@ export class KbStore {
         if (this.closed)
             throw new Error(`dsh-personal-kb: store "${this.filePath}" is closed`);
     }
+    /** Keep change observers (such as the summary writer) from breaking a committed write. */
+    notifyChanged() {
+        try {
+            this.onChange?.();
+        }
+        catch {
+            // The caller's write already committed; observers report their own failures.
+        }
+    }
     transaction(fn) {
         this.assertOpen();
         this.db.exec('BEGIN IMMEDIATE');
@@ -521,6 +539,117 @@ export class KbStore {
     `).get(this.vaultId);
         this.db.prepare('UPDATE vault_meta SET entry_count = ? WHERE vault_id = ?')
             .run(Number(row?.count ?? 0), this.vaultId);
+    }
+    /**
+     * Correct an existing entry in place. Used by the vault viewer/editor; the
+     * FTS row and active/pending counts are refreshed in the same transaction.
+     */
+    updateEntry(id, patch) {
+        this.assertOpen();
+        const existing = this.getEntry(id);
+        if (existing === undefined)
+            throw new Error(`dsh-personal-kb: knowledge entry not found: ${id}`);
+        if (patch.kind !== undefined && !ENTRY_KINDS.includes(patch.kind)) {
+            throw new KbEntryValidationError(`unknown knowledge kind "${String(patch.kind)}"`);
+        }
+        if (patch.status !== undefined && !ENTRY_STATUSES.includes(patch.status)) {
+            throw new KbEntryValidationError(`unknown knowledge status "${String(patch.status)}"`);
+        }
+        let content = existing.content;
+        if (patch.content !== undefined) {
+            if (typeof patch.content !== 'string')
+                throw new KbEntryValidationError('content must be a string');
+            content = trimText(patch.content);
+            if (content === '')
+                throw new KbEntryValidationError('knowledge content must not be empty');
+            if (content.length > 8000)
+                throw new KbEntryValidationError('knowledge content exceeds 8000 characters');
+        }
+        let title = existing.title;
+        if (patch.title !== undefined) {
+            if (typeof patch.title !== 'string')
+                throw new KbEntryValidationError('title must be a string');
+            const normalizedTitle = trimText(patch.title).replace(/\s+/g, ' ');
+            if (normalizedTitle.length > 160)
+                throw new KbEntryValidationError('title must be at most 160 characters');
+            title = normalizedTitle || deriveTitle(content);
+        }
+        let tags = existing.tags;
+        if (patch.tags !== undefined) {
+            if (!Array.isArray(patch.tags) || patch.tags.some(tag => typeof tag !== 'string')) {
+                throw new KbEntryValidationError('tags must be an array of strings');
+            }
+            const seen = new Set();
+            const cleaned = [];
+            for (const raw of patch.tags) {
+                const tag = raw.trim().replace(/^#+/, '');
+                if (tag === '')
+                    continue;
+                if (tag.length > 48)
+                    throw new KbEntryValidationError('each tag must be at most 48 characters');
+                const key = tag.toLowerCase();
+                if (seen.has(key))
+                    continue;
+                seen.add(key);
+                cleaned.push(tag);
+                if (cleaned.length > 12)
+                    throw new KbEntryValidationError('at most 12 tags are allowed');
+            }
+            tags = cleaned;
+        }
+        let confidence = existing.confidence;
+        if (patch.confidence !== undefined) {
+            if (typeof patch.confidence !== 'number' || !Number.isFinite(patch.confidence)
+                || patch.confidence < 0 || patch.confidence > 1) {
+                throw new KbEntryValidationError('confidence must be a number between 0 and 1');
+            }
+            confidence = patch.confidence;
+        }
+        const kind = patch.kind ?? existing.kind;
+        const status = patch.status ?? existing.status;
+        const unchanged = kind === existing.kind
+            && status === existing.status
+            && title === existing.title
+            && content === existing.content
+            && confidence === existing.confidence
+            && JSON.stringify(tags) === JSON.stringify(existing.tags);
+        if (unchanged)
+            return existing;
+        const updated = {
+            ...existing,
+            kind,
+            title,
+            content,
+            tags,
+            confidence,
+            status,
+            updatedAt: this.now(),
+        };
+        this.transaction(() => {
+            this.db.prepare(`
+        UPDATE knowledge_entries SET
+          kind = ?, title = ?, content = ?, tags = ?, confidence = ?, status = ?, updated_at = ?
+        WHERE id = ? AND vault_id = ?
+      `).run(updated.kind, updated.title, updated.content, JSON.stringify(updated.tags), updated.confidence, updated.status, updated.updatedAt, updated.id, this.vaultId);
+            this.writeFts(updated);
+            this.refreshEntryCount();
+        });
+        this.notifyChanged();
+        return updated;
+    }
+    /** Delete one entry and its FTS row. Returns the removed entry, or undefined when absent. */
+    deleteEntry(id) {
+        this.assertOpen();
+        const existing = this.getEntry(id);
+        if (existing === undefined)
+            return undefined;
+        this.transaction(() => {
+            this.db.prepare('DELETE FROM knowledge_fts WHERE entry_id = ? AND vault_id = ?').run(id, this.vaultId);
+            this.db.prepare('DELETE FROM knowledge_entries WHERE id = ? AND vault_id = ?').run(id, this.vaultId);
+            this.refreshEntryCount();
+        });
+        this.notifyChanged();
+        return existing;
     }
     writeFts(entry) {
         this.db.prepare('DELETE FROM knowledge_fts WHERE entry_id = ?').run(entry.id);
@@ -625,15 +754,17 @@ export class KbStore {
     }
     /** Insert, reinforce a similar entry, or promote a matching pending entry. */
     upsert(input, options) {
-        return this.transaction(() => {
+        const result = this.transaction(() => {
             const result = this.upsertInternal(input, options);
             this.refreshEntryCount();
             return result;
         });
+        this.notifyChanged();
+        return result;
     }
     /** Apply one distillation batch in a single transaction. */
     upsertMany(inputs, options) {
-        return this.transaction(() => {
+        const outcome = this.transaction(() => {
             const results = [];
             const stats = { inserted: 0, merged: 0, promoted: 0, pending: 0 };
             for (const input of inputs) {
@@ -651,6 +782,8 @@ export class KbStore {
             this.refreshEntryCount();
             return { results, stats };
         });
+        this.notifyChanged();
+        return outcome;
     }
     // -------------------------------------------------------------------------
     // Recall search
@@ -766,6 +899,7 @@ export class KbStore {
     markDistilled(at = this.now()) {
         this.assertOpen();
         this.db.prepare('UPDATE vault_meta SET last_distill_at = ? WHERE vault_id = ?').run(at, this.vaultId);
+        this.notifyChanged();
     }
     getMeta() {
         this.assertOpen();

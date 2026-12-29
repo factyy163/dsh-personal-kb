@@ -14,6 +14,7 @@ import { KbDistiller, type LlmRoute } from './kb-distill.js'
 import { RecallService } from './kb-recall.js'
 import { KbLifecycle } from './kb-lifecycle.js'
 import { installSettingsRpc, type SettingsRpcContextLike } from './kb-settings.js'
+import { VaultSummaryService } from './kb-summary.js'
 import {
   createWorkspaceVaultAdapter,
   WorkspaceVaultStore,
@@ -60,14 +61,28 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
   const cfg = resolveConfig(config ?? {})
   const logger = ctx.logger
   const stores = new Map<string, KbStore>()
+  let summaries: VaultSummaryService | undefined
+  const refreshSummary = (vaultId: string): void => {
+    try {
+      summaries?.sync(vaultId)
+    } catch (error) {
+      logger.warn(`personal-kb: could not refresh summary for vault ${vaultId}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
   try {
     for (const vault of cfg.vaults) {
-      stores.set(vault.id, new KbStore(vault.id, path.join(vault.path, 'kb.sqlite')))
+      stores.set(vault.id, new KbStore(vault.id, path.join(vault.path, 'kb.sqlite'), {
+        onChange: () => refreshSummary(vault.id),
+      }))
     }
   } catch (error) {
     for (const store of stores.values()) store.close()
     throw error
   }
+  // Each vault's human-readable summary.md is derived from SQLite and is
+  // refreshed at startup and after every knowledge/meta change.
+  summaries = new VaultSummaryService({ vaults: cfg.vaults, stores, logger })
+  summaries.syncAll()
   // A renamed vault keeps its data directory; KbStore adopts the previous
   // vault id from that database, and existing workspace selections follow it.
   const renamedVaultIds = new Map<string, string>()
@@ -156,7 +171,10 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
   })
   recall.register()
   lifecycle.register()
-  installSettingsRpc(ctx as unknown as SettingsRpcContextLike, () => cfg, logger, { workspaceVaults: workspaceVaultAdapter })
+  installSettingsRpc(ctx as unknown as SettingsRpcContextLike, () => cfg, logger, {
+    workspaceVaults: workspaceVaultAdapter,
+    vaultInspector: summaries,
+  })
   void lifecycle.resumePending().catch((error: unknown) => {
     logger.warn(`personal-kb: pending archive resume failed: ${error instanceof Error ? error.message : String(error)}`)
   })

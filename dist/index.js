@@ -7,6 +7,7 @@ import { KbDistiller } from './kb-distill.js';
 import { RecallService } from './kb-recall.js';
 import { KbLifecycle } from './kb-lifecycle.js';
 import { installSettingsRpc } from './kb-settings.js';
+import { VaultSummaryService } from './kb-summary.js';
 import { createWorkspaceVaultAdapter, WorkspaceVaultStore, workspaceIdOfSession, } from './kb-workspace-routes.js';
 import { registerTools } from './tools.js';
 export { ConfigSchema as Config };
@@ -41,9 +42,20 @@ export function apply(ctx, config) {
     const cfg = resolveConfig(config ?? {});
     const logger = ctx.logger;
     const stores = new Map();
+    let summaries;
+    const refreshSummary = (vaultId) => {
+        try {
+            summaries?.sync(vaultId);
+        }
+        catch (error) {
+            logger.warn(`personal-kb: could not refresh summary for vault ${vaultId}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+    };
     try {
         for (const vault of cfg.vaults) {
-            stores.set(vault.id, new KbStore(vault.id, path.join(vault.path, 'kb.sqlite')));
+            stores.set(vault.id, new KbStore(vault.id, path.join(vault.path, 'kb.sqlite'), {
+                onChange: () => refreshSummary(vault.id),
+            }));
         }
     }
     catch (error) {
@@ -51,6 +63,10 @@ export function apply(ctx, config) {
             store.close();
         throw error;
     }
+    // Each vault's human-readable summary.md is derived from SQLite and is
+    // refreshed at startup and after every knowledge/meta change.
+    summaries = new VaultSummaryService({ vaults: cfg.vaults, stores, logger });
+    summaries.syncAll();
     // A renamed vault keeps its data directory; KbStore adopts the previous
     // vault id from that database, and existing workspace selections follow it.
     const renamedVaultIds = new Map();
@@ -139,7 +155,10 @@ export function apply(ctx, config) {
     });
     recall.register();
     lifecycle.register();
-    installSettingsRpc(ctx, () => cfg, logger, { workspaceVaults: workspaceVaultAdapter });
+    installSettingsRpc(ctx, () => cfg, logger, {
+        workspaceVaults: workspaceVaultAdapter,
+        vaultInspector: summaries,
+    });
     void lifecycle.resumePending().catch((error) => {
         logger.warn(`personal-kb: pending archive resume failed: ${error instanceof Error ? error.message : String(error)}`);
     });
