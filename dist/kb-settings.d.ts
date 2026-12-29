@@ -1,10 +1,12 @@
 import { type ResolvedConfig } from './config.js';
 import type { KbLogger } from './kb-distill.js';
+import { type ModelCatalogView } from './kb-model-catalog.js';
 import type { WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js';
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export declare const SETTINGS_RPC_CHANNEL = "/personal-kb";
 export declare const SETTINGS_RPC_READ = "read";
 export declare const SETTINGS_RPC_SAVE = "save";
+export declare const SETTINGS_RPC_MODELS = "models";
 export declare const SETTINGS_RPC_WORKSPACE_READ = "workspace-read";
 export declare const SETTINGS_RPC_WORKSPACE_SAVE = "workspace-save";
 export interface SettingsRpcPeer {
@@ -39,6 +41,8 @@ export interface SettingsRpcDeps {
     getEditor: () => ConfigEditorLike | undefined;
     /** Effective config of the running plugin instance. */
     getConfig: () => ResolvedConfig;
+    /** Live model catalog shared with the conversation model picker. */
+    getModelCatalog?: () => Promise<ModelCatalogView | undefined>;
     /** Durable per-workspace vault overrides for the workspace routing endpoints. */
     workspaceVaults?: WorkspaceVaultRpcAdapter;
     packageName?: string;
@@ -82,4 +86,5 @@ export declare function registerSettingsRpc(scope: SettingsRpcScope, deps: Setti
  */
 export declare function installSettingsRpc(ctx: SettingsRpcContextLike, getConfig: () => ResolvedConfig, logger?: KbLogger, options?: {
     workspaceVaults?: WorkspaceVaultRpcAdapter;
+    getModelCatalog?: () => Promise<ModelCatalogView | undefined>;
 }): void;

@@ -2,12 +2,14 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { resolveConfig, type ResolvedConfig } from './config.js'
 import type { KbLogger } from './kb-distill.js'
+import { loadModelCatalog, type ModelCatalogView } from './kb-model-catalog.js'
 import type { WorkspaceVaultAssignments, WorkspaceVaultRpcAdapter } from './kb-workspace-routes.js'
 
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export const SETTINGS_RPC_CHANNEL = '/personal-kb'
 export const SETTINGS_RPC_READ = 'read'
 export const SETTINGS_RPC_SAVE = 'save'
+export const SETTINGS_RPC_MODELS = 'models'
 export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read'
 export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save'
 
@@ -40,6 +42,8 @@ export interface SettingsRpcDeps {
   getEditor: () => ConfigEditorLike | undefined
   /** Effective config of the running plugin instance. */
   getConfig: () => ResolvedConfig
+  /** Live model catalog shared with the conversation model picker. */
+  getModelCatalog?: () => Promise<ModelCatalogView | undefined>
   /** Durable per-workspace vault overrides for the workspace routing endpoints. */
   workspaceVaults?: WorkspaceVaultRpcAdapter
   packageName?: string
@@ -111,11 +115,6 @@ export function editableConfig(config: ResolvedConfig): ResolvedConfig {
     })),
     recall: { ...config.recall },
     distill: { ...config.distill },
-    daily: {
-      ...config.daily,
-      reportDir: contractHomePath(config.daily.reportDir),
-      watchPackages: [...config.daily.watchPackages],
-    },
   }
 }
 
@@ -131,20 +130,14 @@ export function validateSettingsPayload(payload: unknown): ResolvedConfig {
   if (!Array.isArray(raw.vaults) || raw.vaults.some(vault => !isRecord(vault))) {
     throw new Error('vaults must be an array of objects')
   }
-  if (!isRecord(raw.recall) || !isRecord(raw.distill) || !isRecord(raw.daily)) {
-    throw new Error('recall, distill and daily must be objects')
+  if (!isRecord(raw.recall) || !isRecord(raw.distill)) {
+    throw new Error('recall and distill must be objects')
   }
-  const resolved = resolveConfig({
+  return editableConfig(resolveConfig({
     vaults: raw.vaults as never,
     recall: raw.recall as never,
     distill: raw.distill as never,
-    daily: raw.daily as never,
-  })
-  const distill = resolved.distill
-  if ((distill.provider === '') !== (distill.model === '')) {
-    throw new Error('distill.provider and distill.model must both be set or both be empty')
-  }
-  return editableConfig(resolved)
+  }))
 }
 
 function resolveEditableEntry(deps: SettingsRpcDeps, editor: ConfigEditorLike | undefined): unknown {
@@ -190,14 +183,29 @@ export function createSettingsRpcHandler(deps: SettingsRpcDeps): SettingsRpcHand
           return failure('personal-kb/config-unavailable', 'Configuration cannot be saved in this profile (config editor is unavailable).')
         }
         const next = validateSettingsPayload(payload)
-        await editor.edit(entry, current => ({
-          ...current,
-          vaults: next.vaults,
-          recall: next.recall,
-          distill: next.distill,
-          daily: next.daily,
-        }))
+        await editor.edit(entry, current => {
+          // Drop the legacy `daily` section when saving from a profile that
+          // still carries it; the feature no longer exists.
+          const { daily: _legacyDaily, ...rest } = current
+          return {
+            ...rest,
+            vaults: next.vaults,
+            recall: next.recall,
+            distill: next.distill,
+          }
+        })
         return { ok: true, value: { saved: true, config: next, meta: hostMeta() } }
+      }
+      if (endpoint === SETTINGS_RPC_MODELS) {
+        if (deps.getModelCatalog === undefined) {
+          return failure('personal-kb/models-unavailable', 'Model catalog is unavailable in this profile.')
+        }
+        const catalog = await deps.getModelCatalog()
+        signal.throwIfAborted()
+        if (catalog === undefined) {
+          return failure('personal-kb/models-unavailable', 'Model catalog is unavailable in this profile.')
+        }
+        return { ok: true, value: catalog }
       }
       if (endpoint === SETTINGS_RPC_WORKSPACE_READ) {
         const adapter = deps.workspaceVaults
@@ -249,8 +257,10 @@ export function createSettingsRpcHandler(deps: SettingsRpcDeps): SettingsRpcHand
       deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`)
       const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
         ? `personal-kb/${String(endpoint)}-failed`
+        : endpoint === SETTINGS_RPC_MODELS
+        ? 'personal-kb/models-failed'
         : endpoint === SETTINGS_RPC_SAVE
-        ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('daily.') || message.includes('recall.') || message.includes('vault '))
+        ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('recall.') || message.includes('vault '))
           ? 'personal-kb/invalid-config'
           : 'personal-kb/save-failed'
         : 'personal-kb/read-failed'
@@ -275,7 +285,10 @@ export function installSettingsRpc(
   ctx: SettingsRpcContextLike,
   getConfig: () => ResolvedConfig,
   logger?: KbLogger,
-  options: { workspaceVaults?: WorkspaceVaultRpcAdapter } = {},
+  options: {
+    workspaceVaults?: WorkspaceVaultRpcAdapter
+    getModelCatalog?: () => Promise<ModelCatalogView | undefined>
+  } = {},
 ): void {
   if (typeof ctx.inject !== 'function') return
   const getEditor = (scope?: SettingsRpcScope): ConfigEditorLike | undefined => {
@@ -288,6 +301,7 @@ export function installSettingsRpc(
         getEntry: () => ctx.fiber?.entry,
         getEditor: () => getEditor(scope),
         getConfig,
+        getModelCatalog: options.getModelCatalog ?? (() => loadModelCatalog(ctx, logger)),
         workspaceVaults: options.workspaceVaults,
         logger,
       })

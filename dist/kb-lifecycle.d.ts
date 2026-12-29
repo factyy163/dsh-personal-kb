@@ -10,6 +10,8 @@ export interface LifecycleDeps {
     stores: ReadonlyMap<string, KbStore>;
     distiller: KbDistiller;
     logger: KbLogger;
+    /** File storing cold-session archive routing ids. Defaults to ~/.dsh/kb/pending-archives.json. */
+    pendingArchivesPath?: string;
     now?: () => number;
 }
 /**

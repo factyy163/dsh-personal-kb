@@ -74,12 +74,14 @@ test('config schema materializes defaults', () => {
   assert.equal(parsed.vaults[0].id, 'general')
   assert.equal(parsed.vaults[0].default, true)
   assert.equal(parsed.distill.mode, 'auto')
-  assert.equal(parsed.daily.hour, 4)
+  assert.equal('daily' in parsed, false)
   const resolved = resolveConfig(parsed)
   assert.equal(resolved.vaults[0].path, path.join(homedir(), '.dsh', 'kb', 'general'))
-  assert.equal(resolved.daily.reportDir, path.join(homedir(), '.dsh', 'kb', 'daily'))
   assert.equal(resolved.recall.limit, 5)
   assert.equal(resolved.distill.dedupSimilarity, 0.82)
+  assert.equal(resolved.distill.modelMode, 'follow')
+  assert.equal(resolved.distill.provider, '')
+  assert.equal(resolved.distill.model, '')
 })
 
 test('resolveConfig expands ~ and rejects conflicting or invalid vaults', () => {
@@ -112,20 +114,97 @@ test('resolveConfig expands ~ and rejects conflicting or invalid vaults', () => 
   }), /share the same path/)
   assert.throws(() => resolveConfig({
     vaults: [{ id: 'bad id', path: r('x'), match: [], default: false }],
-  }), /must match/)
+  }), /must start with/)
   assert.throws(() => resolveConfig({
     vaults: [{ id: 'a', path: r('x'), match: [''], default: false }],
   }), /non-empty paths/)
   assert.throws(() => resolveConfig({
     vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
-    daily: { hour: 24 },
-  }), /daily\.hour/)
-  assert.throws(() => resolveConfig({
-    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
     distill: { provider: 'only-provider', model: '' },
   }), /both be set or both be empty/)
-  assert.doesNotThrow(() => resolveConfig({
+  const legacyFixed = resolveConfig({
     vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
     distill: { provider: 'provider', model: 'model' },
-  }))
+  })
+  assert.equal(legacyFixed.distill.modelMode, 'fixed', 'a pre-modelMode fixed route stays fixed')
+  assert.equal(legacyFixed.distill.provider, 'provider')
+  assert.equal(legacyFixed.distill.model, 'model')
+
+  const explicitFollow = resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: 'follow', provider: 'remembered', model: 'model' },
+  })
+  assert.equal(explicitFollow.distill.modelMode, 'follow')
+  assert.equal(explicitFollow.distill.provider, 'remembered', 'follow mode keeps the remembered fixed selection')
+  assert.equal(explicitFollow.distill.model, 'model')
+
+  const explicitFixed = resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: 'fixed', provider: ' provider ', model: ' model ' },
+  })
+  assert.equal(explicitFixed.distill.modelMode, 'fixed')
+  assert.equal(explicitFixed.distill.provider, 'provider')
+  assert.equal(explicitFixed.distill.model, 'model')
+
+  assert.throws(() => resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: 'fixed', provider: '', model: '' },
+  }), /requires distill\.provider and distill\.model/)
+  assert.throws(() => resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: 'fixed', provider: 'provider-only', model: '' },
+  }), /both be set or both be empty/)
+  assert.throws(() => resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: 'session' },
+  }), /must be follow or fixed/)
+})
+
+test('config schema preserves modelMode for the loader', () => {
+  const parsed = Config({
+    distill: { mode: 'llm', modelMode: 'fixed', provider: 'p', model: 'm' },
+  })
+  assert.equal(parsed.distill.modelMode, 'fixed')
+  assert.equal(parsed.distill.provider, 'p')
+  assert.equal(parsed.distill.model, 'm')
+  const legacy = Config({ distill: { provider: 'p', model: 'm' } })
+  assert.equal(legacy.distill.modelMode, undefined)
+  assert.equal(resolveConfig(legacy).distill.modelMode, 'fixed')
+  const follow = Config({ distill: { modelMode: 'follow' } })
+  assert.equal(resolveConfig(follow).distill.modelMode, 'follow')
+  const nullMode = resolveConfig({
+    vaults: [{ id: 'a', path: r('x'), match: [], default: false }],
+    distill: { modelMode: null, provider: '', model: '' },
+  })
+  assert.equal(nullMode.distill.modelMode, 'follow', 'an empty YAML modelMode value is inferred, not rejected')
+})
+
+test('vault names accept Chinese and other Unicode letters while keeping safe naming rules', () => {
+  const parsed = Config({
+    vaults: [{ id: '我的知识库', path: r('vaults', 'zh'), match: [], default: true }],
+  })
+  assert.equal(parsed.vaults[0].id, '我的知识库')
+
+  const resolved = resolveConfig({
+    vaults: [
+      { id: '项目知识库', path: r('vaults', 'zh'), match: ['work/alpha'], default: true },
+      { id: '学习笔记-2026_v1.0', path: r('vaults', 'notes'), match: [], default: false },
+      { id: 'Café_日本', path: r('vaults', 'multi'), match: [], default: false },
+    ],
+  })
+  assert.deepEqual(resolved.vaults.map(vault => vault.id), ['项目知识库', '学习笔记-2026_v1.0', 'Café_日本'])
+
+  for (const bad of ['bad id', '中文 名称', ' 中文', '-中文', '中文/路径', '中文\\路径', '🚀知识', 'a'.repeat(65), '']) {
+    assert.throws(
+      () => resolveConfig({ vaults: [{ id: bad, path: r('x'), match: [], default: false }] }),
+      /must start with/,
+      `expected "${bad}" to be rejected`,
+    )
+  }
+  assert.doesNotThrow(() => resolveConfig({ vaults: [{ id: '库', path: r('y'), match: [], default: false }] }))
+  assert.doesNotThrow(() => resolveConfig({ vaults: [{ id: '知'.repeat(64), path: r('z'), match: [], default: false }] }))
+  assert.throws(
+    () => resolveConfig({ vaults: [{ id: '知'.repeat(65), path: r('z2'), match: [], default: false }] }),
+    /must start with/,
+  )
 })

@@ -1,7 +1,7 @@
 {
   "name": "dsh-personal-kb",
-  "version": "0.1.3",
-  "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing, SQLite FTS5 recall, archive-triggered distillation, daily review reports, kb_* tools, and a Client settings page.",
+  "version": "0.2.0",
+  "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing with Unicode/Chinese names, SQLite FTS5 recall, archive-triggered distillation, kb_* tools, and a Client settings page.",
   "keywords": [
     "deepseek",
     "deepseek-harness",
@@ -93,7 +93,6 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.3.0",
-    "@deepseek-ai/cordis-plugin-timer": "1.4.0",
     "@deepseek-ai/dsh-agent": "0.4.0-rc.1",
     "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
     "@deepseek-ai/dsh-session": "0.4.0-rc.1",

@@ -11,6 +11,7 @@ import {
   extractConversation,
   extractRuleCandidates,
   parseLlmCandidates,
+  resolveDistillModelMode,
   resolveDistillRoute,
 } from '../dist/kb-distill.js'
 import { KbStore } from '../dist/kb-store.js'
@@ -179,22 +180,41 @@ test('parseLlmCandidates accepts fences/items wrapper, clamps values and drops i
   assert.throws(() => parseLlmCandidates('{"foo":1}', { maxItems: 3 }), /not an array/)
 })
 
-test('resolveDistillRoute prefers explicit config, then last request header, then default', () => {
+test('resolveDistillRoute follows the session, honors fixed mode, and keeps legacy inference', () => {
   const snap = snapshot([
     requestHeader(0, 'old-provider', 'old-model'),
     userEvent(1, 'hello'),
     requestHeader(2, 'last-provider', 'last-model'),
   ])
-  assert.deepEqual(resolveDistillRoute(snap, { provider: '', model: '' }, { provider: 'default', model: 'd' }), {
+  const defaultRoute = { provider: 'default', model: 'd' }
+
+  // Follow mode uses the last request header even when a fixed selection is remembered.
+  assert.deepEqual(resolveDistillRoute(snap, { modelMode: 'follow', provider: 'cfg', model: 'm' }, defaultRoute), {
+    provider: 'last-provider',
+    model: 'last-model',
+  })
+  // Fixed mode never consults the session or the default route.
+  assert.deepEqual(resolveDistillRoute(snap, { modelMode: 'fixed', provider: 'cfg', model: 'm' }, defaultRoute), {
+    provider: 'cfg',
+    model: 'm',
+  })
+  // Profiles written before modelMode keep their old semantics.
+  assert.deepEqual(resolveDistillRoute(snap, { provider: '', model: '' }, defaultRoute), {
     provider: 'last-provider',
     model: 'last-model',
   })
   assert.deepEqual(resolveDistillRoute(snap, { provider: 'cfg', model: 'm' }), { provider: 'cfg', model: 'm' })
-  assert.deepEqual(resolveDistillRoute(snapshot([]), { provider: '', model: '' }, { provider: 'd', model: 'dm' }), {
+  assert.equal(resolveDistillModelMode({ provider: 'cfg', model: 'm' }), 'fixed')
+  assert.equal(resolveDistillModelMode({ provider: '', model: '' }), 'follow')
+  assert.equal(resolveDistillModelMode({ provider: 'cfg', model: '' }), 'follow', 'an incomplete legacy route is not fixed')
+
+  // Follow falls back to the default model only when no request header exists.
+  assert.deepEqual(resolveDistillRoute(snapshot([]), { modelMode: 'follow', provider: '', model: '' }, { provider: 'd', model: 'dm' }), {
     provider: 'd',
     model: 'dm',
   })
-  assert.equal(resolveDistillRoute(snapshot([]), { provider: '', model: '' }), undefined)
+  assert.equal(resolveDistillRoute(snapshot([]), { modelMode: 'follow', provider: '', model: '' }), undefined)
+  assert.equal(resolveDistillRoute(snap, { modelMode: 'fixed', provider: '', model: '' }, defaultRoute), undefined)
 })
 
 test('LLM distillation writes active and pending entries and records the exact route', async (t) => {
@@ -332,6 +352,75 @@ test('LLM extraction requests the lowest advertised reasoning effort unless conf
   await explicit.distill({ snapshot: snapshot(events), store, sessionId: 's', signal: new AbortController().signal })
   assert.equal(infoCalls, 1)
   assert.equal(captured[1].reasoningEffort, 'high')
+})
+
+test('fixed distillation ignores the session route while follow uses it and falls back to the default model', async (t) => {
+  const store = tempStore(t)
+  const captured = []
+  const llm = {
+    stream(options) {
+      captured.push(options)
+      return (async function* () {
+        yield { type: 'text-delta', index: 0, text: '[]' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+  const events = [requestHeader(0, 'session-provider', 'session-model'), userEvent(1, '请沉淀这个会话。')]
+  const defaultRoute = { provider: 'default-provider', model: 'default-model' }
+  const fixed = new KbDistiller({
+    config: {
+      ...DEFAULT_DISTILL,
+      mode: 'llm',
+      modelMode: 'fixed',
+      provider: 'fixed-provider',
+      model: 'fixed-model',
+    },
+    getLlm: () => llm,
+    getDefaultRoute: () => defaultRoute,
+    logger,
+  })
+  const fixedOutcome = await fixed.distill({
+    snapshot: snapshot(events),
+    store,
+    sessionId: 'fixed-session',
+    signal: new AbortController().signal,
+  })
+  assert.equal(fixedOutcome.route, 'fixed-provider/fixed-model')
+  assert.equal(captured[0].provider, 'fixed-provider')
+  assert.equal(captured[0].model, 'fixed-model')
+
+  const follow = new KbDistiller({
+    config: {
+      ...DEFAULT_DISTILL,
+      mode: 'llm',
+      modelMode: 'follow',
+      provider: 'remembered-provider',
+      model: 'remembered-model',
+    },
+    getLlm: () => llm,
+    getDefaultRoute: () => defaultRoute,
+    logger,
+  })
+  const followOutcome = await follow.distill({
+    snapshot: snapshot(events),
+    store,
+    sessionId: 'follow-session',
+    signal: new AbortController().signal,
+  })
+  assert.equal(followOutcome.route, 'session-provider/session-model')
+  assert.equal(captured[1].provider, 'session-provider')
+  assert.equal(captured[1].model, 'session-model')
+
+  const defaultOutcome = await follow.distill({
+    snapshot: snapshot([userEvent(1, '没有请求记录的会话。')]),
+    store,
+    sessionId: 'default-session',
+    signal: new AbortController().signal,
+  })
+  assert.equal(defaultOutcome.route, 'default-provider/default-model')
+  assert.equal(captured[2].provider, 'default-provider')
+  assert.equal(captured[2].model, 'default-model')
 })
 
 test('a hung model-info lookup is bounded by the distillation timeout', async (t) => {

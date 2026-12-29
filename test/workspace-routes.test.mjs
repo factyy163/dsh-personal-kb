@@ -38,6 +38,18 @@ test('workspace vault assignments persist atomically, clear, and reject unknown 
   assert.deepEqual(new WorkspaceVaultStore({ filePath: file, vaultIds: ['work', 'general'] }).list(), {})
 })
 
+test('workspace vault assignments support Chinese vault names', (t) => {
+  const dir = tempDir(t)
+  const file = path.join(dir, 'workspace-vaults.json')
+  const store = new WorkspaceVaultStore({ filePath: file, vaultIds: ['工作', 'general'] })
+  assert.deepEqual(store.set('ws-zh', '工作'), { 'ws-zh': '工作' })
+  assert.equal(store.get('ws-zh'), '工作')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { version: 1, workspaces: { 'ws-zh': '工作' } })
+  const reopened = new WorkspaceVaultStore({ filePath: file, vaultIds: ['工作', 'general'] })
+  assert.equal(reopened.get('ws-zh'), '工作')
+  assert.throws(() => reopened.set('ws-zh', '不存在'), /Unknown vault/)
+})
+
 test('workspace vault assignments hide dangling vault ids and survive a malformed-file read', (t) => {
   const dir = tempDir(t)
   const file = path.join(dir, 'workspace-vaults.json')
@@ -153,4 +165,22 @@ test('KbRouter workspace overrides win over path rules, work without cwd, and re
   assert.equal(plain.resolveForSession('s4', workDir)?.id, 'general', 'an existing pin still wins over a later cwd')
   plain.invalidateWorkspace('ws1')
   assert.equal(plain.resolveForSession('s4', workDir)?.id, 'general')
+})
+
+test('KbRouter routes sessions to vaults with Chinese names', (t) => {
+  const root = tempDir(t)
+  const workDir = path.join(root, 'work', '项目')
+  const vaults = [
+    { id: '项目知识库', path: path.join(root, 'vault-zh'), match: [path.join(root, 'work')], default: false },
+    { id: '通用知识库', path: path.join(root, 'vault-general'), match: [], default: true },
+  ]
+  const mapping = { ws1: '项目知识库' }
+  const router = new KbRouter(vaults, {
+    workspaceOf: sessionId => (sessionId === 's1' ? 'ws1' : undefined),
+    getWorkspaceVault: workspaceId => mapping[workspaceId],
+  })
+  assert.equal(router.resolveForSession('s1', workDir)?.id, '项目知识库')
+  assert.equal(router.resolveForSession('s2', workDir)?.id, '项目知识库')
+  assert.equal(router.resolveForSession('s3', path.join(root, 'other'))?.id, '通用知识库')
+  assert.equal(router.getVault('通用知识库')?.id, '通用知识库')
 })

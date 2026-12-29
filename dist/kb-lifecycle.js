@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { truncateCharacters } from './kb-distill.js';
 function errorMessage(error) {
@@ -48,7 +49,8 @@ export class KbLifecycle {
         // Cold sessions with no live handle or workspace header cannot be routed
         // synchronously. Persist their ids so a reload/restart can finish routing
         // from readSession().session.cwd instead of losing the archive event.
-        this.pendingRoutingFile = path.join(path.dirname(deps.config.daily.reportDir), 'pending-archives.json');
+        this.pendingRoutingFile = deps.pendingArchivesPath
+            ?? path.join(homedir(), '.dsh', 'kb', 'pending-archives.json');
         this.loadPendingRouting();
     }
     loadPendingRouting() {

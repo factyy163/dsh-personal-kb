@@ -2,7 +2,6 @@ export declare const ENTRY_KINDS: readonly ["fact", "preference", "procedure", "
 export type EntryKind = (typeof ENTRY_KINDS)[number];
 export declare const ENTRY_STATUSES: readonly ["active", "pending"];
 export type EntryStatus = (typeof ENTRY_STATUSES)[number];
-export declare const DAY_MS = 86400000;
 export interface KnowledgeEntry {
     id: string;
     vaultId: string;
@@ -65,7 +64,6 @@ export interface VaultMeta {
     lastDistillAt: number | null;
     entryCount: number;
     schemaVersion: number;
-    lastDailyAt: number | null;
 }
 export type SessionStateValue = 'queued' | 'distilling' | 'archived' | 'distill_failed' | 'unarchived';
 export interface SessionStateRecord {
@@ -121,9 +119,9 @@ export declare function searchTokenCounts(entry: Pick<KnowledgeEntry, 'title' | 
 export declare function cosineSimilarity(left: ReadonlyMap<string, number>, right: ReadonlyMap<string, number>): number;
 export declare function entrySimilarity(left: Pick<KnowledgeEntry, 'title' | 'content' | 'tags'>, right: Pick<KnowledgeEntry, 'title' | 'content' | 'tags'>): number;
 /**
- * Material-update heuristic shared by dedupe and the daily conflict report.
- * A changed number/version, reversed polarity, or an explicit change cue means
- * the new item must not silently reinforce the older claim.
+ * Material-update heuristic used by dedupe. A changed number/version, reversed
+ * polarity, or an explicit change cue means the new item must not silently
+ * reinforce the older claim.
  */
 export declare function detectContentConflict(olderContent: string, newerContent: string): string[];
 export interface NormalizedKnowledgeInput {
@@ -184,7 +182,6 @@ export declare class KbStore {
      */
     search(query: string, options?: SearchOptions): SearchHit[];
     markDistilled(at?: number): void;
-    markDaily(at?: number): void;
     getMeta(): VaultMeta;
     getSessionState(sessionId: string): SessionStateRecord | undefined;
     listSessionStates(states?: readonly SessionStateValue[]): SessionStateRecord[];

@@ -1,7 +1,7 @@
 import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query';
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
 import type { EntryKind, KbStore, UpsertManyStats } from './kb-store.js';
-import type { DistillConfig } from './config.js';
+import type { DistillConfig, DistillModelMode } from './config.js';
 export interface KbLogger {
     info(...args: any[]): void;
     warn(...args: any[]): void;
@@ -74,7 +74,13 @@ export declare function parseLlmCandidates(responseText: string, limits: {
  * safety net when no LLM route is available or the LLM call fails.
  */
 export declare function extractRuleCandidates(messages: readonly ConversationMessage[], maxItems: number): KnowledgeCandidate[];
-export declare function resolveDistillRoute(snapshot: SessionLogSnapshot, config: Pick<DistillConfig, 'provider' | 'model'>, defaultRoute?: LlmRoute): LlmRoute | undefined;
+/**
+ * Resolve the configured model source, accepting profiles written before
+ * `modelMode` existed: a configured route meant fixed, an empty route meant
+ * follow the archived session.
+ */
+export declare function resolveDistillModelMode(config: Pick<DistillConfig, 'modelMode' | 'provider' | 'model'>): DistillModelMode;
+export declare function resolveDistillRoute(snapshot: SessionLogSnapshot, config: Pick<DistillConfig, 'modelMode' | 'provider' | 'model'>, defaultRoute?: LlmRoute): LlmRoute | undefined;
 export declare class KbDistiller {
     private readonly config;
     private readonly getLlm;

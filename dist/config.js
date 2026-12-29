@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import Schema from '@deepseek-ai/schemastery';
+/** Vault names may use any Unicode letter/number (including Chinese), ".", "_" or "-". */
+export const VAULT_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u;
 export const DEFAULT_VAULTS = [
     { id: 'general', path: '~/.dsh/kb/general', match: [], default: true },
 ];
@@ -14,6 +16,7 @@ export const DEFAULT_RECALL = {
 };
 export const DEFAULT_DISTILL = {
     mode: 'auto',
+    modelMode: 'follow',
     provider: '',
     model: '',
     maxTokens: 4096,
@@ -28,25 +31,9 @@ export const DEFAULT_DISTILL = {
     dedupSimilarity: 0.82,
     fallbackToRules: true,
 };
-export const DEFAULT_DAILY = {
-    enabled: true,
-    hour: 4,
-    minute: 0,
-    runOnStartupIfDue: true,
-    reportDir: '~/.dsh/kb/daily',
-    lookbackDays: 7,
-    mergeSimilarity: 0.7,
-    staleDays: 30,
-    lowConfidence: 0.5,
-    conflictSimilarity: 0.45,
-    maxSuggestions: 20,
-    checkVersions: true,
-    watchPackages: ['@deepseek-ai/dsh'],
-    versionTimeoutMs: 10_000,
-};
 export const DEFAULT_WORKSPACE_ROUTES_PATH = '~/.dsh/kb/workspace-vaults.json';
 const VaultSchema = Schema.object({
-    id: Schema.string().pattern(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/).required(),
+    id: Schema.string().pattern(VAULT_ID_PATTERN).required(),
     path: Schema.string().min(1).required(),
     match: Schema.array(Schema.string().min(1)).default([]),
     default: Schema.boolean().default(false),
@@ -61,6 +48,7 @@ const RecallSchema = Schema.object({
 });
 const DistillSchema = Schema.object({
     mode: Schema.union(['auto', 'llm', 'rule']).default(DEFAULT_DISTILL.mode),
+    modelMode: Schema.union(['follow', 'fixed']),
     provider: Schema.string().default(DEFAULT_DISTILL.provider),
     model: Schema.string().default(DEFAULT_DISTILL.model),
     maxTokens: Schema.number().step(1).min(128).max(16_000).default(DEFAULT_DISTILL.maxTokens),
@@ -75,28 +63,11 @@ const DistillSchema = Schema.object({
     dedupSimilarity: Schema.number().min(0.3).max(0.99).default(DEFAULT_DISTILL.dedupSimilarity),
     fallbackToRules: Schema.boolean().default(DEFAULT_DISTILL.fallbackToRules),
 });
-const DailySchema = Schema.object({
-    enabled: Schema.boolean().default(DEFAULT_DAILY.enabled),
-    hour: Schema.number().step(1).min(0).max(23).default(DEFAULT_DAILY.hour),
-    minute: Schema.number().step(1).min(0).max(59).default(DEFAULT_DAILY.minute),
-    runOnStartupIfDue: Schema.boolean().default(DEFAULT_DAILY.runOnStartupIfDue),
-    reportDir: Schema.string().min(1).default(DEFAULT_DAILY.reportDir),
-    lookbackDays: Schema.number().step(1).min(1).max(365).default(DEFAULT_DAILY.lookbackDays),
-    mergeSimilarity: Schema.number().min(0.1).max(0.99).default(DEFAULT_DAILY.mergeSimilarity),
-    staleDays: Schema.number().step(1).min(1).max(3650).default(DEFAULT_DAILY.staleDays),
-    lowConfidence: Schema.number().min(0).max(1).default(DEFAULT_DAILY.lowConfidence),
-    conflictSimilarity: Schema.number().min(0.1).max(0.99).default(DEFAULT_DAILY.conflictSimilarity),
-    maxSuggestions: Schema.number().step(1).min(1).max(200).default(DEFAULT_DAILY.maxSuggestions),
-    checkVersions: Schema.boolean().default(DEFAULT_DAILY.checkVersions),
-    watchPackages: Schema.array(Schema.string().min(1)).default([...DEFAULT_DAILY.watchPackages]),
-    versionTimeoutMs: Schema.number().step(1).min(1000).max(60_000).default(DEFAULT_DAILY.versionTimeoutMs),
-});
 /** Schemastery schema consumed by the DSH loader. Cross-field checks run in {@link resolveConfig}. */
 export const Config = Schema.object({
     vaults: Schema.array(VaultSchema).default(DEFAULT_VAULTS.map(vault => ({ ...vault, match: [...vault.match] }))),
     recall: RecallSchema.default({ ...DEFAULT_RECALL }),
     distill: DistillSchema.default({ ...DEFAULT_DISTILL }),
-    daily: DailySchema.default({ ...DEFAULT_DAILY, watchPackages: [...DEFAULT_DAILY.watchPackages] }),
     workspaceRoutesPath: Schema.string().min(1).default(DEFAULT_WORKSPACE_ROUTES_PATH),
 });
 /** Expand a leading `~` and resolve against the current directory. */
@@ -125,7 +96,9 @@ function requireBoolean(name, value) {
 export function resolveConfig(input = {}) {
     const rawRecall = { ...DEFAULT_RECALL, ...(input.recall ?? {}) };
     const rawDistill = { ...DEFAULT_DISTILL, ...(input.distill ?? {}) };
-    const rawDaily = { ...DEFAULT_DAILY, ...(input.daily ?? {}) };
+    // Treat an explicit null (an empty YAML value) like an omitted field so old
+    // profiles and hand-written configs infer the mode instead of failing.
+    const requestedModelMode = input.distill?.modelMode ?? undefined;
     const rawVaults = Array.isArray(input.vaults) ? input.vaults : DEFAULT_VAULTS;
     requireBoolean('recall.enabled', rawRecall.enabled);
     requireInRange('recall.limit', rawRecall.limit, 1, 20, true);
@@ -136,8 +109,19 @@ export function resolveConfig(input = {}) {
     if (!['auto', 'llm', 'rule'].includes(rawDistill.mode)) {
         throw new Error('dsh-personal-kb: distill.mode must be auto, llm, or rule');
     }
-    if ((rawDistill.provider.trim() === '') !== (rawDistill.model.trim() === '')) {
+    if (requestedModelMode !== undefined && requestedModelMode !== 'follow' && requestedModelMode !== 'fixed') {
+        throw new Error('dsh-personal-kb: distill.modelMode must be follow or fixed');
+    }
+    const provider = rawDistill.provider.trim();
+    const model = rawDistill.model.trim();
+    if ((provider === '') !== (model === '')) {
         throw new Error('dsh-personal-kb: distill.provider and distill.model must both be set or both be empty');
+    }
+    // Profiles written before modelMode existed: a configured fixed route meant
+    // "fixed", while an empty route meant "follow the archived session".
+    const modelMode = requestedModelMode ?? (provider !== '' ? 'fixed' : 'follow');
+    if (modelMode === 'fixed' && provider === '') {
+        throw new Error('dsh-personal-kb: distill.modelMode "fixed" requires distill.provider and distill.model');
     }
     requireInRange('distill.maxTokens', rawDistill.maxTokens, 128, 16_000, true);
     requireInRange('distill.temperature', rawDistill.temperature, 0, 2);
@@ -149,26 +133,12 @@ export function resolveConfig(input = {}) {
     requireInRange('distill.maxMessageChars', rawDistill.maxMessageChars, 200, 20_000, true);
     requireInRange('distill.dedupSimilarity', rawDistill.dedupSimilarity, 0.3, 0.99);
     requireBoolean('distill.fallbackToRules', rawDistill.fallbackToRules);
-    requireBoolean('daily.enabled', rawDaily.enabled);
-    requireInRange('daily.hour', rawDaily.hour, 0, 23, true);
-    requireInRange('daily.minute', rawDaily.minute, 0, 59, true);
-    requireBoolean('daily.runOnStartupIfDue', rawDaily.runOnStartupIfDue);
-    requireInRange('daily.lookbackDays', rawDaily.lookbackDays, 1, 365, true);
-    requireInRange('daily.mergeSimilarity', rawDaily.mergeSimilarity, 0.1, 0.99);
-    requireInRange('daily.staleDays', rawDaily.staleDays, 1, 3650, true);
-    requireInRange('daily.lowConfidence', rawDaily.lowConfidence, 0, 1);
-    requireInRange('daily.conflictSimilarity', rawDaily.conflictSimilarity, 0.1, 0.99);
-    requireInRange('daily.maxSuggestions', rawDaily.maxSuggestions, 1, 200, true);
-    requireBoolean('daily.checkVersions', rawDaily.checkVersions);
-    requireInRange('daily.versionTimeoutMs', rawDaily.versionTimeoutMs, 1000, 60_000, true);
-    if (!Array.isArray(rawDaily.watchPackages))
-        throw new Error('dsh-personal-kb: daily.watchPackages must be an array');
     const seenIds = new Set();
     const seenPaths = new Map();
     let defaultCount = 0;
     const vaults = rawVaults.map((vault, index) => {
-        if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(vault.id)) {
-            throw new Error(`dsh-personal-kb: vaults[${index}].id must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}`);
+        if (typeof vault.id !== 'string' || !VAULT_ID_PATTERN.test(vault.id)) {
+            throw new Error(`dsh-personal-kb: vaults[${index}].id must start with a letter, digit or Chinese character and contain only letters, digits, Chinese characters, ".", "_" or "-" (max 64 characters)`);
         }
         if (seenIds.has(vault.id))
             throw new Error(`dsh-personal-kb: duplicate vault id "${vault.id}"`);
@@ -198,24 +168,15 @@ export function resolveConfig(input = {}) {
     });
     if (defaultCount > 1)
         throw new Error('dsh-personal-kb: at most one vault may set default: true');
-    if (typeof rawDaily.reportDir !== 'string' || rawDaily.reportDir.trim() === '') {
-        throw new Error('dsh-personal-kb: daily.reportDir must not be empty');
-    }
-    const reportDir = expandPath(rawDaily.reportDir.trim());
-    const watchPackages = rawDaily.watchPackages.map(pkg => pkg.trim()).filter(Boolean);
     return {
         vaults,
         recall: rawRecall,
         distill: {
             ...rawDistill,
-            provider: rawDistill.provider.trim(),
-            model: rawDistill.model.trim(),
+            modelMode,
+            provider,
+            model,
             reasoningEffort: rawDistill.reasoningEffort.trim(),
-        },
-        daily: {
-            ...rawDaily,
-            reportDir,
-            watchPackages: [...new Set(watchPackages)],
         },
     };
 }

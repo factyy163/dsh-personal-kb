@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { KbStore, buildQueryTokens, cosineSimilarity, detectContentConflict, entryTokenCounts, tokenCounts } from '../dist/kb-store.js'
 
 const UPSERT = { minActiveConfidence: 0.65, mergeSimilarity: 0.82 }
@@ -211,7 +212,6 @@ test('search index is updated after a merge and survives reopening the database'
     confidence: 0.82,
   }, UPSERT)
   store.markDistilled(12345)
-  store.markDaily(23456)
   store.close()
 
   store = helper.open()
@@ -219,8 +219,62 @@ test('search index is updated after a merge and survives reopening the database'
   assert.equal(store.search('更新 标题', { limit: 5 })[0]?.entry.id, first.entry.id)
   assert.equal(store.search('update', { limit: 5 })[0]?.entry.id, first.entry.id)
   assert.equal(store.getMeta().lastDistillAt, 12345)
-  assert.equal(store.getMeta().lastDailyAt, 23456)
   assert.equal(store.getMeta().entryCount, 1)
+})
+
+test('vaults with Chinese names store, search and reopen correctly', (t) => {
+  const helper = testStore(t)
+  let store = helper.open('学习知识库')
+  const entry = store.upsert({
+    kind: 'fact',
+    title: '中文名称知识库',
+    content: '知识库名称可以使用中文，条目与召回也保持中文原名。',
+    tags: ['中文'],
+    confidence: 0.9,
+  }, UPSERT)
+  assert.equal(entry.entry.vaultId, '学习知识库')
+  assert.equal(store.getMeta().vaultId, '学习知识库')
+  assert.equal(store.search('中文名称 知识库', { limit: 5 })[0]?.entry.id, entry.entry.id)
+  store.close()
+
+  store = helper.open('学习知识库')
+  assert.equal(store.getEntry(entry.entry.id)?.vaultId, '学习知识库')
+  assert.equal(store.listEntries({ status: 'active' })[0]?.vaultId, '学习知识库')
+  assert.equal(store.search('召回 中文', { limit: 5 })[0]?.entry.id, entry.entry.id)
+})
+
+test('schema v1 vaults drop the removed daily timestamp column on open', (t) => {
+  const helper = testStore(t)
+  const legacy = new DatabaseSync(helper.file)
+  legacy.exec(`
+    CREATE TABLE vault_meta (
+      vault_id TEXT PRIMARY KEY,
+      last_distill_at INTEGER,
+      entry_count INTEGER NOT NULL DEFAULT 0,
+      schema_version INTEGER NOT NULL DEFAULT 1,
+      last_daily_at INTEGER
+    );
+    INSERT INTO vault_meta (vault_id, last_distill_at, entry_count, schema_version, last_daily_at)
+    VALUES ('kb1', 12345, 0, 1, 23456);
+    PRAGMA user_version = 1;
+  `)
+  legacy.close()
+
+  const store = helper.open()
+  assert.equal(store.getMeta().schemaVersion, 2)
+  assert.equal(store.getMeta().lastDistillAt, 12345)
+  assert.equal('lastDailyAt' in store.getMeta(), false)
+  store.close()
+
+  const probe = new DatabaseSync(helper.file)
+  try {
+    const columns = probe.prepare('PRAGMA table_info(vault_meta)').all().map(column => column.name)
+    assert.equal(columns.includes('last_daily_at'), false)
+    assert.equal(columns.includes('last_distill_at'), true)
+    assert.equal(Number(probe.prepare('PRAGMA user_version').get().user_version), 2)
+  } finally {
+    probe.close()
+  }
 })
 
 test('session state and distill run records round-trip', (t) => {

@@ -35,7 +35,7 @@ async function waitFor(predicate, { label = 'condition', timeout = 3000, interva
 
 function readPendingRoutingIds(h) {
   try {
-    const parsed = JSON.parse(readFileSync(path.join(path.dirname(h.config.daily.reportDir), 'pending-archives.json'), 'utf8'))
+    const parsed = JSON.parse(readFileSync(h.pendingArchivesPath, 'utf8'))
     return Array.isArray(parsed.sessions) ? parsed.sessions : null
   } catch {
     return null
@@ -154,7 +154,6 @@ function createLifecycleHarness(options = {}) {
   const config = resolveConfig({
     vaults,
     distill: { mode: 'rule', ...(options.distill ?? {}) },
-    daily: { enabled: false, runOnStartupIfDue: false, checkVersions: false, reportDir: path.join(root, 'daily') },
   })
 
   const logger = createLogger()
@@ -203,12 +202,14 @@ function createLifecycleHarness(options = {}) {
     },
   }
 
-  const deps = { ctx, config, router, stores, distiller, logger }
+  const pendingArchivesPath = path.join(root, 'pending-archives.json')
+  const deps = { ctx, config, router, stores, distiller, logger, pendingArchivesPath }
   const lifecycle = new KbLifecycle(deps)
   lifecycle.register()
 
   return {
     root,
+    pendingArchivesPath,
     paths,
     config,
     logger,

@@ -64,7 +64,7 @@ function renderHits(vaultId, query, hits) {
     return lines.join('\n\n');
 }
 export function registerTools(deps) {
-    const { ctx, config, daily } = deps;
+    const { ctx, config } = deps;
     ctx.tools.register(defineTool({
         name: 'kb_search',
         host: 'independent',
@@ -224,51 +224,6 @@ export function registerTools(deps) {
                 confidence: result.entry.confidence,
                 evidenceCount: result.entry.evidenceCount,
             };
-        },
-    }));
-    ctx.tools.register(defineTool({
-        name: 'kb_daily_report',
-        host: 'independent',
-        description: '读取最新的个人知识库每日检查报告（待整合、待降权、可能过时、待审池和依赖版本更新建议）。默认只读最新报告；传入 refresh=true 会立即重新检查所有知识库与 npm 版本并重写当日报告。检查只生成建议，不会自动修改条目或安装更新。',
-        parameters: {
-            refresh: {
-                type: 'boolean',
-                description: 'true 时立即重新运行检查并返回新报告；默认 false，返回磁盘上最新报告（没有则自动生成）。',
-            },
-        },
-        output: {
-            schema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                    date: { type: 'string', required: true },
-                    path: { type: 'string', required: true },
-                    markdown: { type: 'string', required: true },
-                    refreshed: { type: 'boolean', required: true },
-                },
-            },
-            render: (_args, value) => [{ type: 'text', text: value.markdown }],
-        },
-        async execute(args, exec) {
-            let report;
-            let refreshed = false;
-            if (args.refresh === true) {
-                const fresh = await daily.run({ signal: exec.signal });
-                report = fresh;
-                refreshed = true;
-            }
-            else {
-                const latest = daily.latestReport();
-                if (latest !== undefined) {
-                    report = latest;
-                }
-                else {
-                    const fresh = await daily.run({ signal: exec.signal });
-                    report = fresh;
-                    refreshed = true;
-                }
-            }
-            return { date: report.date, path: report.path, markdown: report.markdown, refreshed };
         },
     }));
 }

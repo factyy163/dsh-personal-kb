@@ -2,7 +2,7 @@ import type { SessionLogSnapshot } from '@deepseek-ai/dsh-session-query'
 import type { ContentBlock, FinishReason, GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { EntryKind, KbStore, UpsertManyStats } from './kb-store.js'
 import { ENTRY_KINDS } from './kb-store.js'
-import type { DistillConfig } from './config.js'
+import type { DistillConfig, DistillModelMode } from './config.js'
 
 export interface KbLogger {
   info(...args: any[]): void
@@ -357,17 +357,32 @@ function routeFromSnapshot(snapshot: SessionLogSnapshot): LlmRoute | undefined {
   return undefined
 }
 
+/**
+ * Resolve the configured model source, accepting profiles written before
+ * `modelMode` existed: a configured route meant fixed, an empty route meant
+ * follow the archived session.
+ */
+export function resolveDistillModelMode(
+  config: Pick<DistillConfig, 'modelMode' | 'provider' | 'model'>,
+): DistillModelMode {
+  if (config.modelMode === 'follow' || config.modelMode === 'fixed') return config.modelMode
+  return config.provider.trim() !== '' && config.model.trim() !== '' ? 'fixed' : 'follow'
+}
+
 export function resolveDistillRoute(
   snapshot: SessionLogSnapshot,
-  config: Pick<DistillConfig, 'provider' | 'model'>,
+  config: Pick<DistillConfig, 'modelMode' | 'provider' | 'model'>,
   defaultRoute?: LlmRoute,
 ): LlmRoute | undefined {
-  const sessionRoute = routeFromSnapshot(snapshot) ?? defaultRoute
-  const provider = config.provider !== '' ? config.provider : sessionRoute?.provider
-  const model = config.model !== '' ? config.model : sessionRoute?.model
-  return provider !== undefined && model !== undefined && provider !== '' && model !== ''
-    ? { provider, model }
-    : undefined
+  if (resolveDistillModelMode(config) === 'fixed') {
+    const provider = config.provider.trim()
+    const model = config.model.trim()
+    return provider !== '' && model !== '' ? { provider, model } : undefined
+  }
+  // Follow the conversation: the archived session's last request route wins.
+  // When the session never made a model request, the DSH default model is the
+  // same fallback a new conversation gets.
+  return routeFromSnapshot(snapshot) ?? defaultRoute
 }
 
 function routeLabel(route: LlmRoute): string {

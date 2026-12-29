@@ -1,6 +1,7 @@
 # dsh-personal-kb bundle patch.
 # Vault paths and workspace prefixes use `~` for the user's home directory.
 # The longest matching prefix wins; `general` is the fallback for other projects.
+# Vault ids (displayed as knowledge-base names) may contain Chinese/Unicode letters.
 - insert:
     - id: personal-kb
       name: dsh-personal-kb
@@ -20,14 +21,4 @@
           limit: 5
         distill:
           mode: auto
-        daily:
-          enabled: true
-          hour: 4
-          minute: 0
-          watchPackages:
-            - "@deepseek-ai/dsh"
-            - "dsh-better-sidebar"
-            - "dsh-cost-meter"
-            - "dsh-ops"
-            - "dshmarket"
-            - "dsh-theme-paper-warm"
+          modelMode: follow

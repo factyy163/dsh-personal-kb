@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import {
   SETTINGS_RPC_CHANNEL,
+  SETTINGS_RPC_MODELS,
   SETTINGS_RPC_READ,
   SETTINGS_RPC_SAVE,
   SETTINGS_RPC_WORKSPACE_READ,
@@ -30,7 +31,6 @@ function sampleConfig() {
     ],
     recall: { limit: 5 },
     distill: { mode: 'auto' },
-    daily: { hour: 4, watchPackages: ['@deepseek-ai/dsh'] },
   })
 }
 
@@ -47,7 +47,8 @@ function fakeEditor() {
         vaults: sampleConfig().vaults,
         recall: sampleConfig().recall,
         distill: sampleConfig().distill,
-        daily: sampleConfig().daily,
+        // Legacy profiles still carry a daily section; saving must drop it.
+        daily: { enabled: false, hour: 10 },
         unrelated: { keep: true },
       }
       state.written = change(current, {})
@@ -79,8 +80,11 @@ test('settings RPC read returns the editable effective config with home-relative
   assert.equal(result.value.savable, true)
   assert.deepEqual(result.value.config.vaults[0].path, '~/.dsh/kb/work')
   assert.deepEqual(result.value.config.vaults[0].match, ['~/projects/work'])
-  assert.equal(result.value.config.daily.reportDir, '~/.dsh/kb/daily')
+  assert.equal('daily' in result.value.config, false)
   assert.equal(result.value.config.recall.limit, 5)
+  assert.equal(result.value.config.distill.modelMode, 'follow')
+  assert.equal(result.value.config.distill.provider, '')
+  assert.equal(result.value.config.distill.model, '')
   assert.equal(typeof result.value.meta.home, 'string')
   assert.equal(typeof result.value.meta.cwd, 'string')
   assert.equal(typeof result.value.meta.caseInsensitivePaths, 'boolean')
@@ -104,7 +108,6 @@ test('settings RPC save validates cross-field rules and writes only known config
   const next = sampleConfig()
   next.recall.limit = 9
   next.distill.mode = 'rule'
-  next.daily.enabled = false
   next.vaults[0].match = ['~/projects/work', '~/projects/other']
   const result = await handler(SETTINGS_RPC_SAVE, payload(next), new AbortController().signal, OWNER)
   assert.equal(result.ok, true, JSON.stringify(result))
@@ -112,14 +115,39 @@ test('settings RPC save validates cross-field rules and writes only known config
   assert.equal(state.calls[0], ENTRY)
   assert.equal(state.written.recall.limit, 9)
   assert.equal(state.written.distill.mode, 'rule')
-  assert.equal(state.written.daily.enabled, false)
   assert.deepEqual(state.written.vaults[0].match, ['~/projects/work', '~/projects/other'])
   assert.equal(state.written.unrelated.keep, true)
+  assert.equal('daily' in state.written, false, 'the legacy daily section is dropped when saving')
   assert.equal(typeof editor.edit, 'function')
-  assert.equal(state.written.daily.reportDir, '~/.dsh/kb/daily')
   assert.equal(result.value.saved, true)
   assert.equal(result.value.config.recall.limit, 9)
   assert.equal(result.value.config.vaults[0].path, '~/.dsh/kb/work')
+})
+
+test('settings RPC saves explicit follow/fixed model sources and preserves a remembered fixed model', async () => {
+  const { handler, state } = handlerFor()
+  const fixed = sampleConfig()
+  fixed.distill.mode = 'llm'
+  fixed.distill.modelMode = 'fixed'
+  fixed.distill.provider = 'deepseek-official'
+  fixed.distill.model = 'deepseek-chat'
+  const fixedResult = await handler(SETTINGS_RPC_SAVE, payload(fixed), new AbortController().signal, OWNER)
+  assert.equal(fixedResult.ok, true, JSON.stringify(fixedResult))
+  assert.equal(state.written.distill.mode, 'llm')
+  assert.equal(state.written.distill.modelMode, 'fixed')
+  assert.equal(state.written.distill.provider, 'deepseek-official')
+  assert.equal(state.written.distill.model, 'deepseek-chat')
+
+  // Follow mode ignores the route but keeps it as the remembered fixed selection.
+  const follow = sampleConfig()
+  follow.distill.modelMode = 'follow'
+  follow.distill.provider = 'deepseek-official'
+  follow.distill.model = 'deepseek-chat'
+  const followResult = await handler(SETTINGS_RPC_SAVE, payload(follow), new AbortController().signal, OWNER)
+  assert.equal(followResult.ok, true, JSON.stringify(followResult))
+  assert.equal(state.written.distill.modelMode, 'follow')
+  assert.equal(state.written.distill.provider, 'deepseek-official')
+  assert.equal(state.written.distill.model, 'deepseek-chat')
 })
 
 test('settings RPC save rejects invalid payloads before touching the editor', async () => {
@@ -139,12 +167,54 @@ test('settings RPC save rejects invalid payloads before touching the editor', as
   const partialResult = await handler(SETTINGS_RPC_SAVE, payload(partialRoute), new AbortController().signal, OWNER)
   assert.equal(partialResult.ok, false)
   assert.match(partialResult.error.message, /both be set or both be empty/i)
-  const badShape = await handler(SETTINGS_RPC_SAVE, { config: { vaults: [], recall: {}, distill: {}, daily: {} } }, new AbortController().signal, OWNER)
+  const fixedWithoutRoute = sampleConfig()
+  fixedWithoutRoute.distill.modelMode = 'fixed'
+  const fixedResult = await handler(SETTINGS_RPC_SAVE, payload(fixedWithoutRoute), new AbortController().signal, OWNER)
+  assert.equal(fixedResult.ok, false)
+  assert.match(fixedResult.error.message, /requires distill\.provider and distill\.model/i)
+  assert.equal(fixedResult.error.code, 'personal-kb/invalid-config')
+  const badModelMode = sampleConfig()
+  badModelMode.distill.modelMode = 'session'
+  const badModeResult = await handler(SETTINGS_RPC_SAVE, payload(badModelMode), new AbortController().signal, OWNER)
+  assert.equal(badModeResult.ok, false)
+  assert.match(badModeResult.error.message, /must be follow or fixed/i)
+  const badShape = await handler(SETTINGS_RPC_SAVE, { config: { vaults: [], recall: {}, distill: {} } }, new AbortController().signal, OWNER)
   assert.equal(badShape.ok, true, 'empty vault list and materialized defaults are valid')
   assert.equal(state.calls.length, 1, 'only the valid empty-vault payload reached the editor')
   const missing = await handler(SETTINGS_RPC_SAVE, {}, new AbortController().signal, OWNER)
   assert.equal(missing.ok, false)
   assert.match(missing.error.message, /payload/i)
+})
+
+test('settings RPC accepts Chinese vault names and ignores legacy daily payloads', async () => {
+  const { handler, state } = handlerFor()
+  const next = sampleConfig()
+  next.vaults[0].id = '我的知识库'
+  next.vaults[0].path = '~/.dsh/kb/我的知识库'
+  next.vaults[0].match = ['~/项目/我的知识库']
+  const result = await handler(SETTINGS_RPC_SAVE, payload(next), new AbortController().signal, OWNER)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.equal(state.calls.length, 1)
+  assert.equal(state.written.vaults[0].id, '我的知识库')
+  assert.equal(state.written.vaults[0].path, '~/.dsh/kb/我的知识库')
+  assert.deepEqual(state.written.vaults[0].match, ['~/项目/我的知识库'])
+  assert.equal('daily' in state.written, false)
+  assert.equal(result.value.config.vaults[0].id, '我的知识库')
+
+  // A payload from an older Client that still contains daily is accepted too,
+  // but the obsolete section is never written back.
+  const legacy = sampleConfig()
+  const legacyPayload = { config: { ...editableConfig(legacy), daily: { enabled: true, hour: 4 } } }
+  const legacyResult = await handler(SETTINGS_RPC_SAVE, legacyPayload, new AbortController().signal, OWNER)
+  assert.equal(legacyResult.ok, true, JSON.stringify(legacyResult))
+  assert.equal('daily' in state.written, false)
+
+  const invalid = sampleConfig()
+  invalid.vaults[0].id = '我的 知识库'
+  const invalidResult = await handler(SETTINGS_RPC_SAVE, payload(invalid), new AbortController().signal, OWNER)
+  assert.equal(invalidResult.ok, false)
+  assert.match(invalidResult.error.message, /must start with/)
+  assert.equal(state.calls.length, 2, 'invalid Chinese vault names never reach the editor')
 })
 
 test('settings RPC reports config editor failures and unavailable profiles', async () => {
@@ -170,6 +240,50 @@ test('settings RPC reports config editor failures and unavailable profiles', asy
   const save = await readOnlyHandler(SETTINGS_RPC_SAVE, payload(sampleConfig()), new AbortController().signal, OWNER)
   assert.equal(save.ok, false)
   assert.equal(save.error.code, 'personal-kb/config-unavailable')
+})
+
+test('settings RPC models endpoint returns the live catalog and reports unavailable/failed states', async () => {
+  const catalog = {
+    groups: [
+      { id: 'deepseek-account', name: 'DeepSeek Account', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] },
+      {
+        id: 'qwen-token-plan-cn',
+        name: '阿里云百炼',
+        models: [{ id: 'qwen4-max', name: 'Qwen4 Max', reasoning: { efforts: [{ id: 'high', name: 'High' }], defaultEffort: 'high' } }],
+      },
+    ],
+    failures: [{ id: 'broken', name: 'Broken', message: 'listing failed' }],
+    default: { provider: 'qwen-token-plan-cn', model: 'qwen4-max' },
+  }
+  const { handler } = handlerFor(sampleConfig(), { getModelCatalog: async () => catalog })
+  const signal = new AbortController().signal
+  const result = await handler(SETTINGS_RPC_MODELS, null, signal, OWNER)
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, catalog)
+  const guest = await handler(SETTINGS_RPC_MODELS, null, signal, GUEST)
+  assert.equal(guest.ok, false)
+  assert.equal(guest.error.code, 'personal-kb/forbidden')
+
+  const { handler: noLoader } = handlerFor()
+  const unavailable = await noLoader(SETTINGS_RPC_MODELS, null, signal, OWNER)
+  assert.equal(unavailable.ok, false)
+  assert.equal(unavailable.error.code, 'personal-kb/models-unavailable')
+
+  const { handler: noServices } = handlerFor(sampleConfig(), { getModelCatalog: async () => undefined })
+  const missing = await noServices(SETTINGS_RPC_MODELS, null, signal, OWNER)
+  assert.equal(missing.ok, false)
+  assert.equal(missing.error.code, 'personal-kb/models-unavailable')
+
+  const failing = createSettingsRpcHandler({
+    getEntry: () => ENTRY,
+    getEditor: () => undefined,
+    getConfig: () => sampleConfig(),
+    getModelCatalog: async () => { throw new Error('catalog exploded') },
+  })
+  const failed = await failing(SETTINGS_RPC_MODELS, null, signal, OWNER)
+  assert.equal(failed.ok, false)
+  assert.equal(failed.error.code, 'personal-kb/models-failed')
+  assert.match(failed.error.message, /catalog exploded/)
 })
 
 test('settings RPC registration uses an authenticated channel and installs through optional Context.inject', async () => {
@@ -205,6 +319,47 @@ test('settings RPC registration uses an authenticated channel and installs throu
   assert.equal(registered.length, 2)
   const result = await registered[1].handler(SETTINGS_RPC_READ, null, new AbortController().signal, OWNER)
   assert.equal(result.ok, true)
+})
+
+test('installSettingsRpc wires the models endpoint to the live model controller', async () => {
+  const registered = []
+  const scope = {
+    connection: {
+      rpc: {
+        handle(channel, handler) {
+          registered.push({ channel, handler })
+          return async () => {}
+        },
+      },
+    },
+  }
+  const ctx = {
+    fiber: { entry: ENTRY },
+    inject(deps, callback) { callback(scope) },
+    get(name) {
+      if (name === 'modelController') {
+        return {
+          async catalog() {
+            return {
+              groups: [{ id: 'provider', name: 'Provider', models: [{ id: 'model', name: 'Model' }] }],
+              failures: [],
+              default: { provider: 'provider', model: 'model' },
+            }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  installSettingsRpc(ctx, () => sampleConfig())
+  assert.equal(registered.length, 1)
+  const result = await registered[0].handler(SETTINGS_RPC_MODELS, null, new AbortController().signal, OWNER)
+  assert.equal(result.ok, true, JSON.stringify(result))
+  assert.deepEqual(result.value, {
+    groups: [{ id: 'provider', name: 'Provider', models: [{ id: 'model', name: 'Model' }] }],
+    failures: [],
+    default: { provider: 'provider', model: 'model' },
+  })
 })
 
 test('workspace routing RPC reads and persists assignments through the host adapter', async (t) => {

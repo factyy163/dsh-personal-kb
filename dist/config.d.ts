@@ -1,7 +1,10 @@
 import Schema from '@deepseek-ai/schemastery';
 export type DistillMode = 'auto' | 'llm' | 'rule';
+export type DistillModelMode = 'follow' | 'fixed';
+/** Vault names may use any Unicode letter/number (including Chinese), ".", "_" or "-". */
+export declare const VAULT_ID_PATTERN: RegExp;
 export interface VaultConfig {
-    /** Stable identifier used in prompts, reports and the database. */
+    /** Stable name/identifier used in prompts, tools and the database. Supports Chinese and other Unicode letters. */
     id: string;
     /** Directory holding the vault's SQLite database. `~` expands to the user's home. */
     path: string;
@@ -20,7 +23,16 @@ export interface RecallConfig {
 }
 export interface DistillConfig {
     mode: DistillMode;
-    /** Fixed extraction route. Leave both empty to use the archived session's last request route. */
+    /**
+     * Where the extraction model comes from:
+     * - `follow`: the archived session's last request route (falling back to the DSH default model)
+     * - `fixed`: `provider`/`model`, regardless of the archived session
+     *
+     * Optional on input so profiles written before this field existed keep working:
+     * `resolveConfig()` infers `fixed` when a provider/model pair is present and `follow` otherwise.
+     */
+    modelMode?: DistillModelMode;
+    /** Fixed extraction route. Required in fixed mode; retained but ignored in follow mode. */
     provider: string;
     model: string;
     maxTokens: number;
@@ -39,27 +51,10 @@ export interface DistillConfig {
     /** In auto mode, use rule extraction when no LLM route exists or the LLM call fails. */
     fallbackToRules: boolean;
 }
-export interface DailyConfig {
-    enabled: boolean;
-    hour: number;
-    minute: number;
-    runOnStartupIfDue: boolean;
-    reportDir: string;
-    lookbackDays: number;
-    mergeSimilarity: number;
-    staleDays: number;
-    lowConfidence: number;
-    conflictSimilarity: number;
-    maxSuggestions: number;
-    checkVersions: boolean;
-    watchPackages: string[];
-    versionTimeoutMs: number;
-}
 export interface Config {
     vaults: VaultConfig[];
     recall: RecallConfig;
     distill: DistillConfig;
-    daily: DailyConfig;
     /** JSON file holding per-workspace vault overrides. `~` expands to the home directory. */
     workspaceRoutesPath: string;
 }
@@ -67,18 +62,18 @@ export type PartialConfig = {
     vaults?: VaultConfig[];
     recall?: Partial<RecallConfig>;
     distill?: Partial<DistillConfig>;
-    daily?: Partial<DailyConfig>;
 };
 export interface ResolvedConfig {
     vaults: VaultConfig[];
     recall: RecallConfig;
-    distill: DistillConfig;
-    daily: DailyConfig;
+    distill: ResolvedDistillConfig;
+}
+export interface ResolvedDistillConfig extends Omit<DistillConfig, 'modelMode'> {
+    modelMode: DistillModelMode;
 }
 export declare const DEFAULT_VAULTS: VaultConfig[];
 export declare const DEFAULT_RECALL: RecallConfig;
-export declare const DEFAULT_DISTILL: DistillConfig;
-export declare const DEFAULT_DAILY: DailyConfig;
+export declare const DEFAULT_DISTILL: ResolvedDistillConfig;
 export declare const DEFAULT_WORKSPACE_ROUTES_PATH = "~/.dsh/kb/workspace-vaults.json";
 /** Schemastery schema consumed by the DSH loader. Cross-field checks run in {@link resolveConfig}. */
 export declare const Config: Schema<Config>;

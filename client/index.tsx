@@ -5,11 +5,12 @@ import * as React from 'react'
 const NS = 'personalKb'
 const CHANNEL = '/personal-kb'
 const PACKAGE_NAME = 'dsh-personal-kb'
+const VAULT_ID_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}._-]{0,63}$/u
 
 /** Flat copy table: [key, English, Chinese] keeps both dictionaries in sync. */
 const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['title', 'Plugin settings', '插件设置'],
-  ['subtitle', 'Configure vault routing, recall, archive distillation and daily review. Saving writes this profile\'s plugin config and reloads the plugin.', '配置知识库路由、按需召回、归档沉淀与每日检查。保存会写入当前 profile 的插件配置并重新加载插件。'],
+  ['subtitle', 'Configure vault routing, recall and archive distillation. Saving writes this profile\'s plugin config and reloads the plugin.', '配置知识库路由、按需召回与归档沉淀。保存会写入当前 profile 的插件配置并重新加载插件。'],
   ['reloadNotice', 'A reload safely aborts running distillation jobs; queued jobs resume after the plugin loads again.', '重新加载会安全中止正在运行的蒸馏任务；已排队的任务会在插件重新加载后继续。'],
   ['action.save', 'Save settings', '保存设置'],
   ['action.saving', 'Saving…', '保存中…'],
@@ -38,19 +39,19 @@ const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['error.range', '{label} must be between {min} and {max}.', '{label}必须在 {min} 到 {max} 之间。'],
   ['error.integer', '{label} must be a whole number between {min} and {max}.', '{label}必须是 {min} 到 {max} 之间的整数。'],
   ['error.maxLength', '{label} must be at most {max} characters.', '{label}最多 {max} 个字符。'],
-  ['error.vaultId', 'Vault {index}: ID must start with a letter or digit and contain only letters, digits, “.”, “_” or “-” (max 64 characters).', '知识库 #{index}：标识需以字母或数字开头，仅含字母、数字、.、_、-，最多 64 个字符。'],
-  ['error.vaultIdDuplicate', 'Duplicate vault ID: {id}.', '知识库标识重复：{id}。'],
+  ['error.vaultId', 'Vault {index}: name must start with a Chinese character, letter or digit and contain only Chinese characters, letters, digits, “.”, “_” or “-” (max 64 characters).', '知识库 #{index}：名称需以中文、字母或数字开头，仅含中文、字母、数字、.、_、-，最多 64 个字符。'],
+  ['error.vaultIdDuplicate', 'Duplicate vault name: {id}.', '知识库名称重复：{id}。'],
   ['error.vaultPath', 'Vault {index}: data directory must not be empty.', '知识库 #{index}：数据目录不能为空。'],
   ['error.vaultPathDuplicate', 'Two vaults use the same data directory: {path}.', '两个知识库使用了相同的数据目录：{path}。'],
   ['error.vaultDefaults', 'At most one vault can be the default.', '最多只能将一个知识库设为默认库。'],
-  ['error.reportDir', 'Report directory must not be empty.', '报告目录不能为空。'],
   ['error.providerModel', 'Provider and model must both be set or both be left empty.', '模型服务商与模型 ID 必须同时填写，或同时留空。'],
+  ['error.modelRequired', 'Fixed mode requires a model to be selected.', '固定模式需要选择一个模型。'],
   ['vault.title', 'Vaults', '知识库'],
   ['vault.hint', 'Each vault has its own SQLite database. Workspace paths route by longest prefix; an empty match list with Default enabled is the fallback. Removing a vault only removes this configuration — its kb.sqlite and existing knowledge stay on disk.', '每个知识库拥有独立的 SQLite 数据库。工作区按最长路径前缀匹配；匹配列表留空并开启“默认库”的可作为兜底。移除知识库只会删除配置项，磁盘上的 kb.sqlite 与已有知识会保留。'],
-  ['vault.empty', 'No vaults are configured. Recall, archive distillation and daily review stay idle until you add one.', '尚未配置知识库。添加一个后才会启用自动召回、归档沉淀与每日检查。'],
+  ['vault.empty', 'No vaults are configured. Recall and archive distillation stay idle until you add one.', '尚未配置知识库。添加一个后才会启用自动召回与归档沉淀。'],
   ['vault.unnamed', 'Vault {index}', '知识库 #{index}'],
-  ['vault.id', 'Vault ID', '知识库标识'],
-  ['vault.id.hint', 'Starts with a letter or digit; letters, digits, “.”, “_” or “-”, max 64 characters.', '以字母或数字开头，仅含字母、数字、.、_、-，最多 64 个字符。'],
+  ['vault.id', 'Vault name', '知识库名称'],
+  ['vault.id.hint', 'Shown as the knowledge-base name. Starts with a Chinese character, letter or digit; may contain Chinese characters, letters, digits, “.”, “_” or “-”, max 64 characters.', '显示为知识库名称。需以中文、字母或数字开头，可含中文、字母、数字、.、_、-，最多 64 个字符。'],
   ['vault.path', 'Data directory', '数据目录'],
   ['vault.path.hint', 'Holds kb.sqlite; supports ~ for your home directory.', '存放 kb.sqlite；支持用 ~ 表示用户主目录。'],
   ['vault.match', 'Workspace prefixes', '匹配的工作区前缀'],
@@ -77,11 +78,15 @@ const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['distill.mode.llm', 'llm only', '仅 LLM'],
   ['distill.mode.rule', 'rule only (local)', '仅规则（本地）'],
   ['distill.mode.hint', 'auto tries the LLM first and falls back to local rules; rule never sends conversation text to a model.', 'auto 先尝试 LLM，失败时回退本地规则；rule 不会把会话文本发送给模型。'],
-  ['distill.privacyWarning', 'Conversation text (without tool calls or system messages) will be sent to the model provider selected below or used by the archived session. Choose rule to keep distillation on this machine.', '会话文本（不含工具调用与系统消息）会发送给下方配置的模型服务商，或归档会话最后使用的模型。选择 rule 可让蒸馏完全留在本机。'],
-  ['distill.provider', 'Provider (fixed route)', '模型服务商（固定路由）'],
-  ['distill.model', 'Model (fixed route)', '模型 ID（固定路由）'],
-  ['distill.provider.hint', 'Set both provider and model to override the session\'s last model; leave both empty to follow the session.', '同时填写服务商与模型 ID 才会覆盖会话最后使用的模型；都留空则跟随会话。'],
-  ['distill.model.hint', 'Required together with the provider.', '需与模型服务商同时填写。'],
+  ['distill.modelMode', 'Model source', '模型来源'],
+  ['distill.modelMode.follow', 'Follow conversation', '跟随对话'],
+  ['distill.modelMode.follow.hint', 'Uses the model of the archived session\'s last request; uses the DSH default model when there is no request record.', '使用归档会话最后请求的模型；无请求记录时用 DSH 默认模型。'],
+  ['distill.modelMode.fixed', 'Fixed model', '固定模型'],
+  ['distill.modelMode.fixed.hint', 'Always uses the selected model, regardless of the archived session.', '始终使用所选模型，与归档会话无关。'],
+  ['distill.privacyWarningFollow', 'Conversation text (without tool calls or system messages) will be sent to the model used by the archived session\'s last request; when there is no request record, the DSH default model is used. Choose rule to keep distillation on this machine.', '会话文本（不含工具调用与系统消息）会发送给归档会话最后请求的模型；无请求记录时使用 DSH 默认模型。选择 rule 可让蒸馏完全留在本机。'],
+  ['distill.privacyWarningFixed', 'Conversation text (without tool calls or system messages) will be sent to the fixed model provider selected below. Choose rule to keep distillation on this machine.', '会话文本（不含工具调用与系统消息）会发送给下方固定的模型服务商。选择 rule 可让蒸馏完全留在本机。'],
+  ['distill.model', 'Model', '模型'],
+  ['distill.model.hint', 'Saved with the plugin as the fixed provider route. The list comes from the same model catalog as the conversation model selector.', '作为固定服务商路由随插件保存。模型列表来自与对话模型选择器同源的模型目录。'],
   ['distill.reasoningEffort', 'Reasoning effort', '推理等级'],
   ['distill.reasoningEffort.hint', 'Empty picks the lowest level the model advertises. Examples: off, low, high.', '留空时自动选择模型声明的最低等级；可填 off、low、high 等，取决于模型。'],
   ['distill.maxTokens', 'Max output tokens (128–16000)', '最大输出 token（128–16000）'],
@@ -96,28 +101,15 @@ const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['distill.dedupSimilarity', 'Merge similarity (0.3–0.99)', '合并相似度阈值（0.3–0.99）'],
   ['distill.fallbackToRules', 'Fall back to local rules', 'LLM 失败时回退本地规则'],
   ['distill.fallbackToRules.hint', 'Only auto mode uses this. When the LLM is unavailable or fails, rule extraction runs instead.', '仅 auto 模式使用；LLM 不可用或失败时改用规则抽取。'],
-  ['daily.title', 'Daily review', '每日检查'],
-  ['daily.hint', 'Writes a Markdown report with merge, stale, conflict and pending suggestions, plus read-only npm update checks.', '生成包含待整合、可能过时、待审与 npm 只读更新检查的 Markdown 报告。'],
-  ['daily.enabled', 'Enable daily review', '启用每日检查'],
-  ['daily.enabled.hint', 'Disabling stops scheduled reports; kb_daily_report still works manually.', '关闭后不再定时生成报告；kb_daily_report 仍可手动运行。'],
-  ['daily.hour', 'Hour (0–23)', '小时（0–23）'],
-  ['daily.minute', 'Minute (0–59)', '分钟（0–59）'],
-  ['daily.runOnStartupIfDue', 'Catch up after startup', '启动时补跑过期报告'],
-  ['daily.reportDir', 'Report directory', '报告目录'],
-  ['daily.reportDir.hint', 'Markdown reports and the last-run marker are written here; supports ~.', 'Markdown 报告和 last-run 标记写入此处；支持 ~。'],
-  ['daily.lookbackDays', 'Lookback days (1–365)', '回看天数（1–365）'],
-  ['daily.lookbackDays.hint', 'Recent window for merge and conflict suggestions.', '待整合与可能过时建议只检查最近多少天更新的条目。'],
-  ['daily.mergeSimilarity', 'Merge suggestion similarity (0.1–0.99)', '待整合相似度阈值（0.1–0.99）'],
-  ['daily.staleDays', 'Stale after days (1–3650)', '过时判定天数（1–3650）'],
-  ['daily.lowConfidence', 'Low confidence threshold (0–1)', '低置信度阈值（0–1）'],
-  ['daily.lowConfidence.hint', 'Entries never recalled with confidence below this are listed for review; pending entries are also included. Raise it above distill.minConfidence to include active entries.', '从未被召回且置信度低于此值的条目会被列入待降权/待审；待审条目也会列出。默认阈值低于活跃阈值，因此主要覆盖待审池；如需覆盖活跃条目可调高到蒸馏阈值以上。'],
-  ['daily.conflictSimilarity', 'Conflict similarity (0.1–0.99)', '冲突判定相似度阈值（0.1–0.99）'],
-  ['daily.maxSuggestions', 'Max suggestions per kind (1–200)', '每类建议上限（1–200）'],
-  ['daily.checkVersions', 'Check package updates', '检查依赖更新'],
-  ['daily.checkVersions.hint', 'Reads the npm registry only; never installs or upgrades packages.', '只读取 npm registry，不安装或升级任何包。'],
-  ['daily.watchPackages', 'Watched packages', '检查的包'],
-  ['daily.watchPackages.hint', 'One npm package name per line.', '每行一个 npm 包名。'],
-  ['daily.versionTimeoutMs', 'Version check timeout, ms (1000–60000)', '版本查询超时，毫秒（1000–60000）'],
+  ['models.loading', 'Loading models…', '正在加载模型…'],
+  ['models.refresh', 'Refresh models', '刷新模型列表'],
+  ['models.loadFailed', 'Could not load the model catalog: {message}', '无法加载模型目录：{message}'],
+  ['models.empty', 'No models are available. Configure a model provider in the model settings first.', '没有可用的模型。请先在模型设置中配置模型服务商。'],
+  ['models.partialFailed', 'Some model providers could not be loaded:', '部分模型服务商加载失败：'],
+  ['models.account', 'DeepSeek Account', 'DeepSeek 账号'],
+  ['models.unavailable', 'Unavailable', '不可用'],
+  ['models.savedGroup', 'Saved selection', '已保存的选择'],
+  ['models.placeholder', 'Select a model', '请选择模型'],
   ['settings.workspaceHint', 'Per-workspace vault: right-click a workspace → Knowledge base, or open Settings → Workspace knowledge bases.', '工作区专属知识库：右键工作区 → 知识库，或在 Settings → 工作区知识库 中设置。'],
   ['workspace.nav', 'Workspace knowledge bases', '工作区知识库'],
   ['workspace.title', 'Workspace knowledge bases', '工作区知识库'],
@@ -172,8 +164,6 @@ const RECALL_FIELDS: FieldDef[] = [
 
 const DISTILL_FIELDS: FieldDef[] = [
   { key: 'mode', kind: 'select', options: ['auto', 'llm', 'rule'] },
-  { key: 'provider', kind: 'text', placeholder: 'deepseek' },
-  { key: 'model', kind: 'text', placeholder: 'deepseek-chat' },
   { key: 'reasoningEffort', kind: 'text', maxLength: 64, placeholder: 'off / low / high' },
   { key: 'maxTokens', kind: 'number', min: 128, max: 16000, step: 1 },
   { key: 'temperature', kind: 'number', min: 0, max: 2, step: 0.05 },
@@ -187,27 +177,9 @@ const DISTILL_FIELDS: FieldDef[] = [
   { key: 'fallbackToRules', kind: 'boolean' },
 ]
 
-const DAILY_FIELDS: FieldDef[] = [
-  { key: 'enabled', kind: 'boolean' },
-  { key: 'hour', kind: 'number', min: 0, max: 23, step: 1 },
-  { key: 'minute', kind: 'number', min: 0, max: 59, step: 1 },
-  { key: 'runOnStartupIfDue', kind: 'boolean' },
-  { key: 'reportDir', kind: 'text', wide: true, placeholder: '~/.dsh/kb/daily' },
-  { key: 'lookbackDays', kind: 'number', min: 1, max: 365, step: 1 },
-  { key: 'mergeSimilarity', kind: 'number', min: 0.1, max: 0.99, step: 0.01 },
-  { key: 'staleDays', kind: 'number', min: 1, max: 3650, step: 1 },
-  { key: 'lowConfidence', kind: 'number', min: 0, max: 1, step: 0.01 },
-  { key: 'conflictSimilarity', kind: 'number', min: 0.1, max: 0.99, step: 0.01 },
-  { key: 'maxSuggestions', kind: 'number', min: 1, max: 200, step: 1 },
-  { key: 'checkVersions', kind: 'boolean' },
-  { key: 'watchPackages', kind: 'lines', wide: true, placeholder: '@deepseek-ai/dsh' },
-  { key: 'versionTimeoutMs', kind: 'number', min: 1000, max: 60000, step: 1 },
-]
-
 const SECTION_FIELDS: Record<string, FieldDef[]> = {
   recall: RECALL_FIELDS,
   distill: DISTILL_FIELDS,
-  daily: DAILY_FIELDS,
 }
 
 const CSS = `
@@ -262,6 +234,17 @@ textarea.pkb-input { resize: vertical; min-height: 68px; line-height: 1.6; }
 .pkb-badge { font-size: 11px; line-height: 1.5; padding: 1px 7px; border-radius: 999px; background: var(--dsw-alias-bg-layer-2); border: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); }
 .pkb-empty { margin: 0; padding: 10px; border: 1px dashed var(--dsw-alias-border-l2); border-radius: 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; text-align: center; }
 .pkb-field-error { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.pkb-radio-group { display: flex; flex-direction: column; gap: 8px; }
+.pkb-radio { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.pkb-radio input { flex: none; margin: 3px 0 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }
+.pkb-radio input:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-link)); outline-offset: 2px; }
+.pkb-radio input:disabled { cursor: not-allowed; }
+.pkb-radio-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pkb-radio-label { font-size: 13px; line-height: 1.5; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.pkb-radio-hint { font-size: 12px; line-height: 1.55; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
+.pkb-model-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.pkb-btn-small { min-height: 28px; padding: 3px 10px; font-size: 12px; }
+.pkb-model-status { margin: 0; }
 .pkb-privacy { border-inline-start: 3px solid var(--dsw-alias-state-warn-primary); border-radius: 6px; padding: 8px 10px; background: var(--dsw-alias-bg-layer-2); font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-primary); }
 .pkb-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .pkb-banner { border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; padding: 10px 12px; background: var(--dsw-alias-bg-layer-1); display: flex; flex-direction: column; gap: 6px; }
@@ -270,6 +253,7 @@ textarea.pkb-input { resize: vertical; min-height: 68px; line-height: 1.6; }
 .pkb-banner p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; }
 .pkb-banner.is-error p { color: var(--dsw-alias-state-error-primary); }
 .pkb-banner ul { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; gap: 3px; font-size: 12px; line-height: 1.6; color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
+.pkb-banner.is-notice ul { color: var(--dsw-alias-label-secondary); }
 .pkb-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 2px; }
 .pkb-footer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pkb-loading { margin: 0; padding: 18px 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
@@ -314,11 +298,164 @@ function parseLines(text: string): string[] {
   return text.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
 }
 
+function trimString(value: any): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+type DistillModelMode = 'follow' | 'fixed'
+
+interface ModelCatalogModel {
+  id: string
+  name: string
+  description?: string
+}
+
+interface ModelCatalogGroup {
+  id: string
+  name: string
+  models: ModelCatalogModel[]
+}
+
+interface ModelCatalogFailure {
+  id: string
+  name: string
+  message: string
+}
+
+interface ModelChoice {
+  provider: string
+  model: string
+}
+
+interface ModelsState {
+  status: 'loading' | 'ready' | 'error'
+  error: string
+  groups: ModelCatalogGroup[]
+  failures: ModelCatalogFailure[]
+  defaultRoute: ModelChoice | null
+}
+
+function initialModelsState(): ModelsState {
+  return { status: 'loading', error: '', groups: [], failures: [], defaultRoute: null }
+}
+
+/** Normalize the Host model catalog view (`{ groups, failures, default }`) for the picker. */
+function normalizeCatalog(raw: any): { groups: ModelCatalogGroup[]; failures: ModelCatalogFailure[]; defaultRoute: ModelChoice | null } {
+  const source = raw !== null && typeof raw === 'object' ? raw : {}
+  const groups: ModelCatalogGroup[] = []
+  const seenGroups = new Set<string>()
+  if (Array.isArray(source.groups)) {
+    for (const entry of source.groups) {
+      if (entry === null || typeof entry !== 'object') continue
+      const id = trimString(entry.id)
+      if (id === '' || seenGroups.has(id)) continue
+      seenGroups.add(id)
+      const models: ModelCatalogModel[] = []
+      const seenModels = new Set<string>()
+      if (Array.isArray(entry.models)) {
+        for (const candidate of entry.models) {
+          if (candidate === null || typeof candidate !== 'object') continue
+          const modelId = trimString(candidate.id)
+          if (modelId === '' || seenModels.has(modelId)) continue
+          seenModels.add(modelId)
+          const name = trimString(candidate.name)
+          const description = trimString(candidate.description)
+          models.push({ id: modelId, name: name === '' ? modelId : name, ...(description === '' ? {} : { description }) })
+        }
+      }
+      if (models.length === 0) continue
+      const name = trimString(entry.name)
+      groups.push({ id, name: name === '' ? id : name, models })
+    }
+  }
+  const failures: ModelCatalogFailure[] = []
+  if (Array.isArray(source.failures)) {
+    for (const entry of source.failures) {
+      if (entry === null || typeof entry !== 'object') continue
+      const id = trimString(entry.id)
+      if (id === '') continue
+      const name = trimString(entry.name)
+      failures.push({ id, name: name === '' ? id : name, message: typeof entry.message === 'string' ? entry.message : '' })
+    }
+  }
+  let defaultRoute: ModelChoice | null = null
+  if (source.default !== null && typeof source.default === 'object') {
+    const provider = trimString(source.default.provider)
+    const model = trimString(source.default.model)
+    if (provider !== '' && model !== '') defaultRoute = { provider, model }
+  }
+  return { groups, failures, defaultRoute }
+}
+
+function providerPriority(id: string): number {
+  if (id === 'deepseek-account') return 0
+  if (id === 'deepseek-official') return 1
+  return 2
+}
+
+/** Match the conversation model picker: account first, API key second, then catalog order. */
+function orderModelGroups(groups: ModelCatalogGroup[]): ModelCatalogGroup[] {
+  return groups
+    .map((group, index) => ({ group, index }))
+    .sort((a, b) => providerPriority(a.group.id) - providerPriority(b.group.id) || a.index - b.index)
+    .map(entry => entry.group)
+}
+
+function modelGroupDisplayName(group: ModelCatalogGroup, t: (key: string) => string): string {
+  return group.id === 'deepseek-account' ? t('models.account') : group.name
+}
+
+function modelProviderDisplayName(
+  provider: string,
+  groups: ModelCatalogGroup[],
+  failures: ModelCatalogFailure[],
+  t: (key: string) => string,
+): string {
+  if (provider === 'deepseek-account') return t('models.account')
+  const group = groups.find(entry => entry.id === provider)
+  if (group !== undefined) return group.name
+  const failure = failures.find(entry => entry.id === provider)
+  if (failure !== undefined) return failure.name
+  return provider
+}
+
+function encodeModelChoice(provider: string, model: string): string {
+  return JSON.stringify([provider, model])
+}
+
+function decodeModelChoice(value: any): ModelChoice | null {
+  if (typeof value !== 'string' || value === '') return null
+  try {
+    const parsed = JSON.parse(value)
+    if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === 'string' && typeof parsed[1] === 'string') {
+      return { provider: parsed[0], model: parsed[1] }
+    }
+  } catch {
+    // Unknown option values are ignored.
+  }
+  return null
+}
+
+/** The first fixed selection when none is saved: catalog default when present, otherwise the first model. */
+function pickDefaultModel(groups: ModelCatalogGroup[], defaultRoute: ModelChoice | null): ModelChoice | null {
+  const ordered = orderModelGroups(groups)
+  if (defaultRoute !== null) {
+    const group = ordered.find(entry => entry.id === defaultRoute.provider)
+    if (group !== undefined && group.models.some(model => model.id === defaultRoute.model)) {
+      return { provider: defaultRoute.provider, model: defaultRoute.model }
+    }
+  }
+  for (const group of ordered) {
+    const first = group.models[0]
+    if (first !== undefined) return { provider: group.id, model: first.id }
+  }
+  return null
+}
+
 interface DraftConfig {
   vaults: Array<{ id: string; path: string; match: string[]; default: boolean }>
   recall: Record<string, any>
   distill: Record<string, any>
-  daily: Record<string, any>
 }
 
 function normalizeConfig(raw: any): DraftConfig {
@@ -333,9 +470,14 @@ function normalizeConfig(raw: any): DraftConfig {
     : []
   const recall = { ...(source.recall && typeof source.recall === 'object' ? source.recall : {}) }
   const distill = { ...(source.distill && typeof source.distill === 'object' ? source.distill : {}) }
-  const daily = { ...(source.daily && typeof source.daily === 'object' ? source.daily : {}) }
-  daily.watchPackages = Array.isArray(daily.watchPackages) ? daily.watchPackages.map((item: unknown) => String(item)) : []
-  return { vaults, recall, distill, daily }
+  if (distill.modelMode !== 'follow' && distill.modelMode !== 'fixed') {
+    // Profiles written before modelMode existed: a complete fixed route meant
+    // "fixed"; everything else follows the archived session.
+    const provider = trimString(distill.provider)
+    const model = trimString(distill.model)
+    distill.modelMode = provider !== '' && model !== '' ? 'fixed' : 'follow'
+  }
+  return { vaults, recall, distill }
 }
 
 function sectionNumberError(section: string, field: FieldDef, value: any, t: (key: string, params?: Record<string, unknown>) => string): string | null {
@@ -398,14 +540,9 @@ function comparableKey(config: DraftConfig, meta: any): string {
     recall: { ...config.recall },
     distill: {
       ...config.distill,
-      provider: typeof config.distill?.provider === 'string' ? config.distill.provider.trim() : '',
-      model: typeof config.distill?.model === 'string' ? config.distill.model.trim() : '',
-      reasoningEffort: typeof config.distill?.reasoningEffort === 'string' ? config.distill.reasoningEffort.trim() : '',
-    },
-    daily: {
-      ...config.daily,
-      reportDir: pathKey(config.daily?.reportDir),
-      watchPackages: [...new Set((config.daily?.watchPackages ?? []).map((item: any) => String(item).trim()).filter(Boolean))],
+      provider: trimString(config.distill?.provider),
+      model: trimString(config.distill?.model),
+      reasoningEffort: trimString(config.distill?.reasoningEffort),
     },
   }
   return JSON.stringify(comparable)
@@ -413,7 +550,7 @@ function comparableKey(config: DraftConfig, meta: any): string {
 
 function validateDraftNumbers(draft: DraftConfig, t: (key: string, params?: Record<string, unknown>) => string): string[] {
   const problems: string[] = []
-  for (const section of ['recall', 'distill', 'daily']) {
+  for (const section of ['recall', 'distill']) {
     for (const field of SECTION_FIELDS[section]) {
       if (field.kind !== 'number') continue
       const problem = sectionNumberError(section, field, draft[section]?.[field.key], t)
@@ -425,7 +562,7 @@ function validateDraftNumbers(draft: DraftConfig, t: (key: string, params?: Reco
 
 function validateDraft(draft: DraftConfig, t: (key: string, params?: Record<string, unknown>) => string): string[] {
   const problems: string[] = validateDraftNumbers(draft, t)
-  for (const section of ['recall', 'distill', 'daily']) {
+  for (const section of ['recall', 'distill']) {
     for (const field of SECTION_FIELDS[section]) {
       if (field.kind !== 'text' || field.maxLength === undefined) continue
       const value = draft[section]?.[field.key]
@@ -440,7 +577,7 @@ function validateDraft(draft: DraftConfig, t: (key: string, params?: Record<stri
   let defaults = 0
   draft.vaults.forEach((vault, index) => {
     const id = typeof vault.id === 'string' ? vault.id : ''
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(id)) {
+    if (!VAULT_ID_PATTERN.test(id)) {
       problems.push(t('error.vaultId', { index: index + 1 }))
     } else if (seenIds.has(id)) {
       problems.push(t('error.vaultIdDuplicate', { id }))
@@ -461,11 +598,10 @@ function validateDraft(draft: DraftConfig, t: (key: string, params?: Record<stri
     if (vault.default === true) defaults += 1
   })
   if (defaults > 1) problems.push(t('error.vaultDefaults'))
-  if (typeof draft.daily.reportDir === 'string' && draft.daily.reportDir.trim() === '') {
-    problems.push(t('error.reportDir'))
-  }
-  const provider = typeof draft.distill.provider === 'string' ? draft.distill.provider.trim() : ''
-  const model = typeof draft.distill.model === 'string' ? draft.distill.model.trim() : ''
+  const provider = trimString(draft.distill.provider)
+  const model = trimString(draft.distill.model)
+  const modelMode: DistillModelMode = draft.distill.modelMode === 'fixed' ? 'fixed' : 'follow'
+  if (modelMode === 'fixed' && provider === '' && model === '') problems.push(t('error.modelRequired'))
   if ((provider === '') !== (model === '')) problems.push(t('error.providerModel'))
   return problems
 }
@@ -633,6 +769,141 @@ function LinesField(props: any) {
   )
 }
 
+/** Explicit model source for archive distillation: follow the archived session or a fixed route. */
+function ModelSourceField(props: any) {
+  const { label, value, onChange, disabled, t } = props
+  const id = React.useId()
+  const labelId = `${id}-label`
+  const modes: DistillModelMode[] = ['follow', 'fixed']
+  return (
+    <div className="pkb-field pkb-wide" data-pkb-field="distill.modelMode" role="radiogroup" aria-labelledby={labelId}>
+      <span className="pkb-label" id={labelId}>{label}</span>
+      <div className="pkb-radio-group">
+        {modes.map(mode => (
+          <label className="pkb-radio" key={mode}>
+            <input
+              type="radio"
+              name={`${id}-mode`}
+              value={mode}
+              checked={value === mode}
+              disabled={disabled}
+              data-pkb-model-mode={mode}
+              aria-describedby={`${id}-${mode}-hint`}
+              onChange={() => onChange(mode)}
+            />
+            <span className="pkb-radio-text">
+              <span className="pkb-radio-label">{t(`distill.modelMode.${mode}`)}</span>
+              <span className="pkb-radio-hint" id={`${id}-${mode}-hint`}>{t(`distill.modelMode.${mode}.hint`)}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** Fixed-mode model picker fed by the same model catalog as the conversation model selector. */
+function ModelSelectField(props: any) {
+  const { value, models, error, disabled, t, onChange, onRefresh, onRetry } = props
+  const id = React.useId()
+  const hintId = `${id}-hint`
+  const errorId = `${id}-error`
+  const orderedGroups = orderModelGroups(models.groups)
+  const provider = trimString(value?.provider)
+  const model = trimString(value?.model)
+  const currentComplete = provider !== '' && model !== ''
+  const inCatalog = currentComplete && orderedGroups.some(group => group.id === provider && group.models.some(entry => entry.id === model))
+  const unavailable = currentComplete && !inCatalog
+  const hasOptions = orderedGroups.some(group => group.models.length > 0)
+  const selectedValue = currentComplete ? encodeModelChoice(provider, model) : ''
+  const loading = models.status === 'loading'
+  const loadFailed = models.status === 'error'
+  const empty = models.status === 'ready' && !hasOptions
+  const partialFailures = Array.isArray(models.failures) && models.failures.length > 0
+  const hint = t('distill.model.hint')
+  const describedBy = [hintId, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  const unavailableLabel = `${modelProviderDisplayName(provider, orderedGroups, models.failures ?? [], t)} / ${model} (${t('models.unavailable')})`
+  return (
+    <div className="pkb-field pkb-wide" data-pkb-field="distill.model">
+      <div className="pkb-model-head">
+        <label className="pkb-label" htmlFor={id}>{t('distill.model')}</label>
+        <button
+          type="button"
+          className="pkb-btn pkb-btn-small"
+          data-pkb-action="refresh-models"
+          disabled={disabled || loading}
+          onClick={onRefresh}
+        >
+          {t('models.refresh')}
+        </button>
+      </div>
+      <select
+        id={id}
+        className="pkb-input"
+        data-pkb-model-select=""
+        value={selectedValue}
+        disabled={disabled || !hasOptions}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        onChange={(event: any) => {
+          const choice = decodeModelChoice(event.target.value)
+          if (choice !== null) onChange(choice.provider, choice.model)
+        }}
+      >
+        {selectedValue === '' ? <option value="">{t('models.placeholder')}</option> : null}
+        {unavailable ? (
+          <optgroup label={t('models.savedGroup')} data-pkb-model-group="saved">
+            <option value={encodeModelChoice(provider, model)} data-pkb-model-option={`${provider}/${model}`} data-pkb-model-unavailable="true">
+              {unavailableLabel}
+            </option>
+          </optgroup>
+        ) : null}
+        {orderedGroups.map(group => (
+          <optgroup key={group.id} label={modelGroupDisplayName(group, t)} data-pkb-model-group={group.id}>
+            {group.models.map(entry => (
+              <option key={entry.id} value={encodeModelChoice(group.id, entry.id)} data-pkb-model-option={`${group.id}/${entry.id}`} title={entry.description}>
+                {entry.name}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <p id={hintId} className="pkb-hint">{hint}</p>
+      {error ? <p id={errorId} className="pkb-field-error">{error}</p> : null}
+      {loading ? (
+        <p className="pkb-hint pkb-model-status" role="status" data-pkb-models-state="loading">{t('models.loading')}</p>
+      ) : null}
+      {loadFailed ? (
+        <div className="pkb-banner is-error" role="alert" data-pkb-models-error="load">
+          <p>{t('models.loadFailed', { message: models.error || t('error.unknown') })}</p>
+          <div>
+            <button
+              type="button"
+              className="pkb-btn pkb-btn-small"
+              data-pkb-action="retry-models"
+              disabled={disabled || loading}
+              onClick={onRetry}
+            >
+              {t('action.retry')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {empty ? <p className="pkb-empty" data-pkb-models-state="empty">{t('models.empty')}</p> : null}
+      {partialFailures ? (
+        <div className="pkb-banner is-notice" role="status" data-pkb-notice="models-partial">
+          <p>{t('models.partialFailed')}</p>
+          <ul>
+            {models.failures.map((failure: ModelCatalogFailure, index: number) => (
+              <li key={`${failure.id}-${index}`}>{failure.name}{failure.message !== '' ? `: ${failure.message}` : ''}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 function fieldCopy(section: string, field: FieldDef, t: (key: string) => string): { label: string; hint: string } {
   const label = t(`${section}.${field.key}`)
   const hintKey = `${section}.${field.key}.hint`
@@ -695,6 +966,7 @@ export function ConfigPanel(props: any) {
   tRef.current = t
   const mountedRef = React.useRef(true)
   const abortRef = React.useRef<AbortController | null>(null)
+  const modelsAbortRef = React.useRef<AbortController | null>(null)
   const readTimeoutRef = React.useRef<number>(typeof props.readTimeoutMs === 'number' ? props.readTimeoutMs : 15000)
   readTimeoutRef.current = typeof props.readTimeoutMs === 'number' ? props.readTimeoutMs : 15000
   const [phase, setPhase] = React.useState<'loading' | 'ready' | 'error'>('loading')
@@ -706,6 +978,7 @@ export function ConfigPanel(props: any) {
   const [draft, setDraft] = React.useState<DraftConfig | null>(null)
   const [saving, setSaving] = React.useState(false)
   const [message, setMessage] = React.useState<{ kind: 'info' | 'success' | 'error'; text: string } | null>(null)
+  const [models, setModels] = React.useState<ModelsState>(initialModelsState)
   const uid = React.useId()
 
   const reload = React.useCallback(async () => {
@@ -753,19 +1026,65 @@ export function ConfigPanel(props: any) {
     }
   }, [])
 
+  /**
+   * Load the shared model catalog. This request is independent from reading
+   * and saving the configuration: a failed or slow catalog never blocks them.
+   */
+  const loadModels = React.useCallback(async () => {
+    modelsAbortRef.current?.abort()
+    const controller = new AbortController()
+    modelsAbortRef.current = controller
+    setModels(previous => ({ ...previous, status: 'loading', error: '', failures: [] }))
+    try {
+      const call = callRef.current
+      if (typeof call !== 'function') throw new Error(tRef.current('state.unavailable'))
+      const result = await call('models', null, controller.signal)
+      if (!mountedRef.current || controller !== modelsAbortRef.current) return
+      if (!result || result.ok !== true) {
+        setModels(previous => ({
+          ...previous,
+          status: 'error',
+          error: cleanErrorMessage(result?.error?.message) || tRef.current('error.unknown'),
+          failures: [],
+        }))
+        return
+      }
+      const catalog = normalizeCatalog(result.value)
+      setModels({ status: 'ready', error: '', groups: catalog.groups, failures: catalog.failures, defaultRoute: catalog.defaultRoute })
+    } catch (error) {
+      if (!mountedRef.current || controller !== modelsAbortRef.current) return
+      setModels(previous => ({
+        ...previous,
+        status: 'error',
+        error: cleanErrorMessage(error instanceof Error ? error.message : String(error)) || tRef.current('error.unknown'),
+        failures: [],
+      }))
+    }
+  }, [])
+
   React.useEffect(() => {
     mountedRef.current = true
     void reload()
+    void loadModels()
     return () => {
       mountedRef.current = false
       abortRef.current?.abort()
+      modelsAbortRef.current?.abort()
     }
-  }, [reload])
+  }, [reload, loadModels])
 
   const problems = draft !== null ? validateDraft(draft, t) : []
   const dirty = draft !== null && baseline !== null && JSON.stringify(draft) !== JSON.stringify(baseline)
   const disabled = saving || !savable || phase !== 'ready'
   const canSave = phase === 'ready' && draft !== null && savable && !saving && dirty && problems.length === 0
+  const distillModelMode: DistillModelMode = draft?.distill?.modelMode === 'fixed' ? 'fixed' : 'follow'
+  const distillProvider = trimString(draft?.distill?.provider)
+  const distillModel = trimString(draft?.distill?.model)
+  let distillModelError: string | null = null
+  if (draft !== null && distillModelMode === 'fixed') {
+    if (distillProvider === '' && distillModel === '') distillModelError = t('error.modelRequired')
+    else if ((distillProvider === '') !== (distillModel === '')) distillModelError = t('error.providerModel')
+  }
 
   React.useEffect(() => {
     if (!dirty || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
@@ -777,8 +1096,49 @@ export function ConfigPanel(props: any) {
     return () => window.removeEventListener('beforeunload', warn)
   }, [dirty])
 
+  // A fixed route without a saved selection picks the catalog default (when
+  // present) or the first catalog model, including after a late/retried load.
+  React.useEffect(() => {
+    if (draft === null || distillModelMode !== 'fixed') return
+    if (distillProvider !== '' || distillModel !== '') return
+    const picked = pickDefaultModel(models.groups, models.defaultRoute)
+    if (picked === null) return
+    setDraft(previous => {
+      if (previous === null) return previous
+      if (previous.distill.modelMode !== 'fixed') return previous
+      if (trimString(previous.distill.provider) !== '' || trimString(previous.distill.model) !== '') return previous
+      return { ...previous, distill: { ...previous.distill, provider: picked.provider, model: picked.model } }
+    })
+  }, [draft, distillModelMode, distillProvider, distillModel, models])
+
   const updateField = (section: string, key: string, value: any) => {
     setDraft(previous => previous === null ? previous : ({ ...previous, [section]: { ...previous[section], [key]: value } }))
+    setMessage(null)
+  }
+
+  const switchModelMode = (next: DistillModelMode) => {
+    setDraft(previous => {
+      if (previous === null) return previous
+      const provider = trimString(previous.distill.provider)
+      const model = trimString(previous.distill.model)
+      const patch: Record<string, any> = { modelMode: next }
+      if (next === 'fixed' && provider === '' && model === '') {
+        const picked = pickDefaultModel(models.groups, models.defaultRoute)
+        if (picked !== null) {
+          patch.provider = picked.provider
+          patch.model = picked.model
+        }
+      }
+      return { ...previous, distill: { ...previous.distill, ...patch } }
+    })
+    setMessage(null)
+  }
+
+  const selectFixedModel = (provider: string, model: string) => {
+    setDraft(previous => previous === null ? previous : ({
+      ...previous,
+      distill: { ...previous.distill, modelMode: 'fixed', provider, model },
+    }))
     setMessage(null)
   }
 
@@ -1039,7 +1399,7 @@ export function ConfigPanel(props: any) {
                 </div>
                 <div className="pkb-grid">
                   <TextField label={t('vault.id')} hint={t('vault.id.hint')} value={vault.id} disabled={disabled}
-                    dataField={`vault.${index}.id`} placeholder="my-project" onChange={(value: string) => updateVault(index, { id: value })} />
+                    dataField={`vault.${index}.id`} placeholder="my-project / 我的知识库" onChange={(value: string) => updateVault(index, { id: value })} />
                   <TextField label={t('vault.path')} hint={t('vault.path.hint')} value={vault.path} disabled={disabled}
                     dataField={`vault.${index}.path`} placeholder="~/.dsh/kb/my-project" onChange={(value: string) => updateVault(index, { path: value })} />
                   <BooleanField label={t('vault.default')} hint={t('vault.default.hint')} value={vault.default} disabled={disabled}
@@ -1053,15 +1413,42 @@ export function ConfigPanel(props: any) {
             ))}
           </section>
 
-          {(['recall', 'distill', 'daily'] as const).map(section => (
+          {(['recall', 'distill'] as const).map(section => (
             <section className="pkb-card" key={section} aria-labelledby={`${uid}-${section}`} data-pkb-section={section}>
               <div className="pkb-card-head"><h4 id={`${uid}-${section}`}>{t(`${section}.title`)}</h4></div>
               <p className="pkb-hint">{t(`${section}.hint`)}</p>
               {section === 'distill' && draft.distill.mode !== 'rule' ? (
-                <div className="pkb-privacy" role="note" data-pkb-privacy="distill">{t('distill.privacyWarning')}</div>
+                <div className="pkb-privacy" role="note" data-pkb-privacy="distill" data-pkb-privacy-source={distillModelMode}>
+                  {t(distillModelMode === 'fixed' ? 'distill.privacyWarningFixed' : 'distill.privacyWarningFollow')}
+                </div>
               ) : null}
               <div className="pkb-grid">
-                {SECTION_FIELDS[section].map(field => renderField(section, field, draft[section]?.[field.key], t, (key, value) => updateField(section, key, value), disabled))}
+                {SECTION_FIELDS[section].map(field => (
+                  <React.Fragment key={field.key}>
+                    {renderField(section, field, draft[section]?.[field.key], t, (key, value) => updateField(section, key, value), disabled)}
+                    {section === 'distill' && field.key === 'mode' ? (
+                      <ModelSourceField
+                        label={t('distill.modelMode')}
+                        value={distillModelMode}
+                        disabled={disabled}
+                        t={t}
+                        onChange={switchModelMode}
+                      />
+                    ) : null}
+                    {section === 'distill' && field.key === 'mode' && distillModelMode === 'fixed' ? (
+                      <ModelSelectField
+                        value={{ provider: distillProvider, model: distillModel }}
+                        models={models}
+                        error={distillModelError}
+                        disabled={disabled}
+                        t={t}
+                        onChange={selectFixedModel}
+                        onRefresh={() => { void loadModels() }}
+                        onRetry={() => { void loadModels() }}
+                      />
+                    ) : null}
+                  </React.Fragment>
+                ))}
               </div>
             </section>
           ))}

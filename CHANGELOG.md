@@ -2,6 +2,30 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。更完整的模块设计、API 核对与状态机说明见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
+## 0.2.0 — 2026-12-29
+
+### 移除
+
+- **去掉每日检查**：删除 `kb-daily.ts`、本地定时调度、Markdown 报告与 npm 版本检查、`kb_daily_report` 工具、配置项 `daily`，以及 Client 设置面板中的“每日检查”卡片；插件不再注入 `std:timer`，也不再依赖 `@deepseek-ai/cordis-plugin-timer`。旧 profile 中残留的 `daily` 字段会被加载器忽略，并在设置页下一次保存时自动从配置中移除；`~/.dsh/kb/daily/` 下的历史报告不会自动删除。
+- **数据库 schema v2**：`vault_meta` 去掉已无用的 `last_daily_at` 列；打开 v1 旧库时自动 `DROP COLUMN` 并升级 `schema_version` / `user_version` 到 2，条目与 `last_distill_at` 保持不变。
+- 冷会话归档路由文件仍位于知识库目录（默认 `~/.dsh/kb/pending-archives.json`），改为以 `workspaceRoutesPath` 所在目录为准，不再依赖已移除的 `daily.reportDir`。
+
+### 新增与改进
+
+- **知识库名称支持中文**：`vaults[].id` 现在允许中文等 Unicode 字母/数字开头，可包含中文、字母、数字、`.`、`_`、`-`，最长 64 个字符（如 `我的知识库`、`学习笔记-2026`）。该名称会原样用于配置、工作区知识库选择、`<knowledge-recall>`、`kb_search`/`kb_add` 输出与 SQLite 存储。
+- Client 设置页将字段说明为“知识库名称 / Vault name”，更新了校验提示与占位符；Host `resolveConfig`、设置 RPC、工作区路由与 Client 侧校验共享同一规则。
+- 新增中文库名与旧 `daily` 配置兼容、schema 迁移的自动化测试。
+- **归档沉淀模型来源可选（`distill.modelMode`）**：新增 `modelMode: 'follow' | 'fixed'`，默认 `follow`。`follow` 反向扫描归档会话快照，使用最后一条带完整 provider/model 的 `request/header`；会话没有任何请求记录时回退 DSH 默认模型（`agentDefaultModel.currentSelection()`）。`fixed` 只使用 `distill.provider` + `distill.model`，与归档会话最后使用的模型无关，缺少任一字段在 `resolveConfig` 阶段报错。旧配置缺少 `modelMode` 时按 provider/model 是否已填写推断：都已填写按 `fixed` 兼容，否则按 `follow`；`follow` 模式下 `provider`/`model` 可保留为“记住的固定选择”但不生效；只填其中一个仍报错。推理等级行为不变（`reasoningEffort` 为空时自动选模型声明的最低等级）。
+- **Client 设置页模型来源与模型目录选择器**：归档沉淀区不再手填 provider/model 文本，改为“模型来源”单选（跟随对话 / 固定模型）；固定模型使用与对话模型选择器同源的模型目录下拉（Host 优先调用 `modelController.catalog()`，回退 `llm.listProviders`/`listModels`/`resolveModelInfo`），按服务商分组显示模型名称，`deepseek-account` 优先并本地化为“DeepSeek 账号 / DeepSeek Account”；已保存但不在目录中的固定模型显示为不可用；目录加载失败有错误提示与重试且不阻塞配置读写，目录为空或部分服务商失败有提示；隐私提示随 `follow`/`fixed` 动态显示，`rule` 模式不显示。
+- **新增 `models` RPC 端点与 `kb-model-catalog.ts`**：同一 `/personal-kb` owner-only 通道新增 `models`，返回 `{ groups, failures, default }`（`ModelCatalogView`）；`read`/`save` 行为不变，`read` 返回的配置包含 `modelMode`。新增 `src/kb-model-catalog.ts` 负责模型目录规范化与 `modelController` → `llm` 回退。
+- 新增 `test/model-catalog.test.mjs`，并扩充模型来源、旧配置兼容、模型目录、`models` RPC 与设置页模型选择器相关测试。
+
+### 验证
+
+- Host + Client 类型检查通过；**109/109** 项自动化测试通过（`pnpm run check`）；`pnpm run build` 重建 `dist/`（无 `kb-daily.*` 残留，新增 `kb-model-catalog.*`）。
+- 在本机 DSH `0.4.0-rc.1` Desktop Host 下验证：含旧 `daily` 配置的 profile 可正常加载；重载后实时配置 schema 已无 `daily` 且接受中文/Unicode 知识库名称；工具列表已无 `kb_daily_report`；profile 中残留的 `daily` 配置段已清理。Client 设置页的中文名称显示/校验/保存由基于实际 `dist/client.js` 的自动化测试覆盖。
+- 本轮“归档沉淀模型来源”更新：在本机 DSH `0.4.0-rc.1` Desktop Host 下重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active。模型来源路由、DSH 默认模型回退、模型目录、`models` RPC 与设置页模型选择器由自动化测试覆盖（fake `modelController`/`llm`/`agentDefaultModel` 与 React test renderer）；未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。
+
 ## 0.1.3 — 2026-12-28
 
 ### 修复

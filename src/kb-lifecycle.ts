@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -17,6 +18,8 @@ export interface LifecycleDeps {
   stores: ReadonlyMap<string, KbStore>
   distiller: KbDistiller
   logger: KbLogger
+  /** File storing cold-session archive routing ids. Defaults to ~/.dsh/kb/pending-archives.json. */
+  pendingArchivesPath?: string
   now?: () => number
 }
 
@@ -74,7 +77,8 @@ export class KbLifecycle {
     // Cold sessions with no live handle or workspace header cannot be routed
     // synchronously. Persist their ids so a reload/restart can finish routing
     // from readSession().session.cwd instead of losing the archive event.
-    this.pendingRoutingFile = path.join(path.dirname(deps.config.daily.reportDir), 'pending-archives.json')
+    this.pendingRoutingFile = deps.pendingArchivesPath
+      ?? path.join(homedir(), '.dsh', 'kb', 'pending-archives.json')
     this.loadPendingRouting()
   }
 

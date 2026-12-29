@@ -10,9 +10,8 @@ import {
 } from './config.js'
 import { KbRouter } from './kb-router.js'
 import { KbStore } from './kb-store.js'
-import { KbDistiller } from './kb-distill.js'
+import { KbDistiller, type LlmRoute } from './kb-distill.js'
 import { RecallService } from './kb-recall.js'
-import { DailyScheduler, DailyService } from './kb-daily.js'
 import { KbLifecycle } from './kb-lifecycle.js'
 import { installSettingsRpc, type SettingsRpcContextLike } from './kb-settings.js'
 import {
@@ -30,7 +29,32 @@ export const name = 'personal-kb'
  * Required Host services. `llm` is deliberately optional (read through
  * `ctx.get`): without it, auto/rule distillation still works.
  */
-export const inject = ['tools', 'systemPrompt', 'std:timer', 'sessionQuery', 'workspaceRegistry'] as const
+export const inject = ['tools', 'systemPrompt', 'sessionQuery', 'workspaceRegistry'] as const
+
+/**
+ * Follow-mode fallback for archived sessions with no model request in their log.
+ * The DSH default model is what a new conversation would use.
+ */
+function readDefaultRoute(ctx: Context): LlmRoute | undefined {
+  try {
+    const service = ctx.get('agentDefaultModel') as {
+      currentSelection?: () => { provider?: unknown; model?: unknown } | undefined
+    } | undefined
+    const selection = service?.currentSelection?.()
+    if (
+      selection !== undefined
+      && typeof selection.provider === 'string'
+      && typeof selection.model === 'string'
+      && selection.provider !== ''
+      && selection.model !== ''
+    ) {
+      return { provider: selection.provider, model: selection.model }
+    }
+  } catch {
+    // The default-model service is optional; fall back to rule extraction.
+  }
+  return undefined
+}
 
 export function apply(ctx: Context, config: PersonalKbConfig): void {
   const cfg = resolveConfig(config ?? {})
@@ -53,6 +77,9 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     vaultIds: cfg.vaults.map(vault => vault.id),
     logger,
   })
+  // Cold-session archive routing lives beside the workspace routing file, so
+  // the default location stays ~/.dsh/kb/pending-archives.json.
+  const pendingArchivesPath = path.join(path.dirname(expandPath(workspaceRoutesPath)), 'pending-archives.json')
   const registry = ctx.workspaceRegistry
   const router = new KbRouter(cfg.vaults, {
     workspaceOf: sessionId => workspaceIdOfSession(registry, sessionId),
@@ -61,6 +88,7 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
   const distiller = new KbDistiller({
     config: cfg.distill,
     getLlm: () => ctx.get('llm'),
+    getDefaultRoute: () => readDefaultRoute(ctx),
     logger,
   })
   const lifecycle = new KbLifecycle({
@@ -70,24 +98,13 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     stores,
     distiller,
     logger,
+    pendingArchivesPath,
   })
   const recall = new RecallService({
     ctx,
     config: cfg.recall,
     router,
     stores,
-    logger,
-  })
-  const daily = new DailyService({
-    config: cfg,
-    router,
-    stores,
-    logger,
-  })
-  const scheduler = new DailyScheduler({
-    ctx,
-    daily,
-    config: cfg.daily,
     logger,
   })
   const workspaceVaultAdapter = createWorkspaceVaultAdapter({
@@ -103,7 +120,6 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
   })
 
   ctx.effect(() => async () => {
-    await scheduler.dispose()
     await lifecycle.dispose()
     recall.clear()
     for (const store of stores.values()) {
@@ -120,12 +136,10 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     config: cfg,
     router,
     stores,
-    daily,
     logger,
   })
   recall.register()
   lifecycle.register()
-  scheduler.start()
   installSettingsRpc(ctx as unknown as SettingsRpcContextLike, () => cfg, logger, { workspaceVaults: workspaceVaultAdapter })
   void lifecycle.resumePending().catch((error: unknown) => {
     logger.warn(`personal-kb: pending archive resume failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -134,5 +148,5 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
   const vaultSummary = cfg.vaults.length === 0
     ? 'no vaults configured'
     : cfg.vaults.map(vault => `${vault.id} -> ${vault.path}`).join(', ')
-  logger.info(`personal-kb: loaded (${vaultSummary}; distill=${cfg.distill.mode}, daily=${cfg.daily.enabled ? `${String(cfg.daily.hour).padStart(2, '0')}:${String(cfg.daily.minute).padStart(2, '0')}` : 'off'})`)
+  logger.info(`personal-kb: loaded (${vaultSummary}; distill=${cfg.distill.mode})`)
 }

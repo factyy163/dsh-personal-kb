@@ -9,8 +9,7 @@ export type EntryKind = (typeof ENTRY_KINDS)[number]
 export const ENTRY_STATUSES = ['active', 'pending'] as const
 export type EntryStatus = (typeof ENTRY_STATUSES)[number]
 
-export const DAY_MS = 86_400_000
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 export interface KnowledgeEntry {
   id: string
@@ -82,7 +81,6 @@ export interface VaultMeta {
   lastDistillAt: number | null
   entryCount: number
   schemaVersion: number
-  lastDailyAt: number | null
 }
 
 export type SessionStateValue = 'queued' | 'distilling' | 'archived' | 'distill_failed' | 'unarchived'
@@ -311,9 +309,9 @@ function sameConflictSet(left: ReadonlySet<string>, right: ReadonlySet<string>):
 }
 
 /**
- * Material-update heuristic shared by dedupe and the daily conflict report.
- * A changed number/version, reversed polarity, or an explicit change cue means
- * the new item must not silently reinforce the older claim.
+ * Material-update heuristic used by dedupe. A changed number/version, reversed
+ * polarity, or an explicit change cue means the new item must not silently
+ * reinforce the older claim.
  */
 export function detectContentConflict(olderContent: string, newerContent: string): string[] {
   const reasons: string[] = []
@@ -520,8 +518,7 @@ export class KbStore {
           vault_id TEXT PRIMARY KEY,
           last_distill_at INTEGER,
           entry_count INTEGER NOT NULL DEFAULT 0,
-          schema_version INTEGER NOT NULL DEFAULT 1,
-          last_daily_at INTEGER
+          schema_version INTEGER NOT NULL DEFAULT 2
         );
         CREATE TABLE IF NOT EXISTS session_states (
           session_id TEXT PRIMARY KEY,
@@ -553,8 +550,17 @@ export class KbStore {
         );
         CREATE INDEX IF NOT EXISTS idx_kb_states_state ON session_states (state);
         CREATE INDEX IF NOT EXISTS idx_kb_runs_session ON distill_runs (session_id, started_at);
-        PRAGMA user_version = 1;
+        PRAGMA user_version = 2;
       `)
+    } else if (version === 1) {
+      // Schema v1 kept a last_daily_at column for the removed daily review
+      // feature. Drop it so upgraded vaults match freshly created ones.
+      const columns = this.db.prepare('PRAGMA table_info(vault_meta)').all() as Array<{ name?: unknown }>
+      if (columns.some(column => column.name === 'last_daily_at')) {
+        this.db.exec('ALTER TABLE vault_meta DROP COLUMN last_daily_at')
+      }
+      this.db.prepare('UPDATE vault_meta SET schema_version = ?').run(SCHEMA_VERSION)
+      this.db.exec('PRAGMA user_version = 2')
     }
     this.db.prepare(`
       INSERT INTO vault_meta (vault_id, entry_count, schema_version)
@@ -919,11 +925,6 @@ export class KbStore {
     this.db.prepare('UPDATE vault_meta SET last_distill_at = ? WHERE vault_id = ?').run(at, this.vaultId)
   }
 
-  markDaily(at: number = this.now()): void {
-    this.assertOpen()
-    this.db.prepare('UPDATE vault_meta SET last_daily_at = ? WHERE vault_id = ?').run(at, this.vaultId)
-  }
-
   getMeta(): VaultMeta {
     this.assertOpen()
     const row = this.db.prepare('SELECT * FROM vault_meta WHERE vault_id = ?').get(this.vaultId) as {
@@ -931,14 +932,12 @@ export class KbStore {
       last_distill_at?: number | null
       entry_count?: number
       schema_version?: number
-      last_daily_at?: number | null
     } | undefined
     return {
       vaultId: this.vaultId,
       lastDistillAt: row?.last_distill_at ?? null,
       entryCount: Number(row?.entry_count ?? 0),
       schemaVersion: Number(row?.schema_version ?? SCHEMA_VERSION),
-      lastDailyAt: row?.last_daily_at ?? null,
     }
   }
 

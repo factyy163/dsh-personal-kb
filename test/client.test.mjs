@@ -22,8 +22,52 @@ function sampleConfig() {
     ],
     recall: { limit: 5 },
     distill: { mode: 'auto' },
-    daily: { hour: 4, watchPackages: ['@deepseek-ai/dsh', 'dsh-better-sidebar'] },
   }))
+}
+
+const MODEL_CATALOG = {
+  groups: [
+    {
+      id: 'deepseek-official',
+      name: 'DeepSeek API',
+      models: [
+        { id: 'deepseek-chat', name: 'DeepSeek Chat' },
+        { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+      ],
+    },
+    {
+      id: 'deepseek-account',
+      name: 'DeepSeek Account',
+      models: [{ id: 'deepseek-v4', name: 'DeepSeek V4' }],
+    },
+    {
+      id: 'openai',
+      name: 'OpenAI',
+      models: [{ id: 'gpt-4o', name: 'GPT-4o' }],
+    },
+  ],
+  failures: [],
+  default: { provider: 'deepseek-official', model: 'deepseek-chat' },
+}
+
+function sampleCatalog(overrides = {}) {
+  return { ...JSON.parse(JSON.stringify(MODEL_CATALOG)), ...overrides }
+}
+
+function configWithDistill(overrides = {}) {
+  const config = sampleConfig()
+  return { ...config, distill: { ...config.distill, ...overrides } }
+}
+
+/** A profile written before `distill.modelMode` existed. */
+function legacyConfig(overrides = {}) {
+  const config = configWithDistill(overrides)
+  delete config.distill.modelMode
+  return config
+}
+
+function modelChoiceValue(provider, model) {
+  return JSON.stringify([provider, model])
 }
 
 function loadClient(connectionStub, options = {}) {
@@ -120,9 +164,18 @@ function fieldInput(renderer, dataField) {
   return wrapper.findByType('input')
 }
 
-function fieldTextarea(renderer, dataField) {
-  const wrapper = renderer.root.findByProps({ 'data-pkb-field': dataField })
-  return wrapper.findByType('textarea')
+function modelSelect(renderer) {
+  return renderer.root.findAll(node => node.type === 'select' && node.props['data-pkb-model-select'] !== undefined)[0]
+}
+
+function modelModeRadio(renderer, mode) {
+  return renderer.root.findByProps({ 'data-pkb-model-mode': mode })
+}
+
+function modelOptgroups(renderer) {
+  const select = modelSelect(renderer)
+  assert.ok(select, 'expected a fixed-model select')
+  return select.findAllByType('optgroup')
 }
 
 function textContent(node) {
@@ -165,6 +218,36 @@ test('client bundle registers its locale dictionaries, bundle config slot and wo
   assert.ok(state.effects.length >= 2)
 })
 
+test('client locale keeps English and Chinese model-source copy in sync', () => {
+  const { state } = loadClient()
+  const { en, zh } = state.dictionaries.dicts
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort())
+  assert.equal(en['distill.modelMode'], 'Model source')
+  assert.equal(zh['distill.modelMode'], '模型来源')
+  assert.equal(en['distill.modelMode.follow'], 'Follow conversation')
+  assert.equal(zh['distill.modelMode.follow'], '跟随对话')
+  assert.match(en['distill.modelMode.follow.hint'], /DSH default model when there is no request record/)
+  assert.equal(zh['distill.modelMode.follow.hint'], '使用归档会话最后请求的模型；无请求记录时用 DSH 默认模型。')
+  assert.equal(en['distill.modelMode.fixed'], 'Fixed model')
+  assert.equal(zh['distill.modelMode.fixed'], '固定模型')
+  assert.match(en['distill.modelMode.fixed.hint'], /regardless of the archived session/)
+  assert.equal(zh['distill.modelMode.fixed.hint'], '始终使用所选模型，与归档会话无关。')
+  assert.equal(en['error.modelRequired'], 'Fixed mode requires a model to be selected.')
+  assert.equal(zh['error.modelRequired'], '固定模式需要选择一个模型。')
+  assert.equal(en['models.account'], 'DeepSeek Account')
+  assert.equal(zh['models.account'], 'DeepSeek 账号')
+  assert.equal(en['models.unavailable'], 'Unavailable')
+  assert.equal(zh['models.unavailable'], '不可用')
+  assert.match(en['distill.privacyWarningFollow'], /DSH default model/)
+  assert.match(zh['distill.privacyWarningFollow'], /归档会话最后请求的模型/)
+  assert.match(en['distill.privacyWarningFixed'], /fixed model provider selected below/)
+  assert.match(zh['distill.privacyWarningFixed'], /下方固定的模型服务商/)
+  assert.equal(en['distill.provider'], undefined)
+  assert.equal(zh['distill.provider'], undefined)
+  assert.equal(en['distill.privacyWarning'], undefined)
+  assert.equal(zh['distill.privacyWarning'], undefined)
+})
+
 test('client slot injection calls the Host settings RPC channel', async () => {
   const calls = []
   const { state } = loadClient({
@@ -184,17 +267,24 @@ test('client slot injection calls the Host settings RPC channel', async () => {
 test('settings panel loads config, validates, saves changes and reports success', async () => {
   const config = sampleConfig()
   const calls = []
-  const call = async (endpoint, payload) => {
-    calls.push({ endpoint, payload })
+  const call = async (endpoint, payload, signal) => {
+    calls.push({ endpoint, payload, hasSignal: signal instanceof AbortSignal })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
     if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
     if (endpoint === 'save') {
       assert.equal(payload.config.recall.limit, 9)
       assert.equal(payload.config.distill.provider, '')
+      assert.equal(payload.config.distill.model, '')
+      assert.equal(payload.config.distill.modelMode, 'follow')
       return { ok: true, value: { saved: true } }
     }
     throw new Error(`unexpected endpoint ${endpoint}`)
   }
   const { renderer, t } = await mountPanel(call)
+  const modelsCall = calls.find(entry => entry.endpoint === 'models')
+  assert.ok(modelsCall, 'the panel loads the shared model catalog')
+  assert.equal(modelsCall.payload, null)
+  assert.equal(modelsCall.hasSignal, true)
   assert.equal(renderer.root.findByProps({ 'data-plugin-root': 'dsh-personal-kb-settings' }).type, 'div')
   const saveButton = byAction(renderer, 'save')[0]
   assert.equal(saveButton.props.disabled, true)
@@ -229,8 +319,12 @@ test('settings panel loads config, validates, saves changes and reports success'
 })
 
 test('settings panel blocks saving invalid values and shows validation messages', async () => {
-  const config = sampleConfig()
-  const call = async endpoint => ({ ok: true, value: { config, savable: true } })
+  // A legacy profile with only one half of the fixed route still reports the pair error.
+  const config = configWithDistill({ modelMode: 'follow', provider: 'provider-only', model: '' })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config, savable: true } }
+  }
   const { renderer } = await mountPanel(call)
   await TestRenderer.act(async () => {
     fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '99' } })
@@ -248,12 +342,55 @@ test('settings panel blocks saving invalid values and shows validation messages'
   await TestRenderer.act(async () => {
     fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '5' } })
     renderer.root.findByProps({ 'data-pkb-field': 'vault.0.path' }).findByType('input').props.onChange({ target: { value: '   ' } })
-    renderer.root.findByProps({ 'data-pkb-field': 'distill.provider' }).findByType('input').props.onChange({ target: { value: 'provider-only' } })
   })
   const messages = textContent(renderer.root.findByProps({ 'data-pkb-error': 'validation' }))
   assert.match(messages, /数据目录不能为空/)
   assert.match(messages, /必须同时填写/)
   assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-field': 'distill.provider' }).length, 0, 'provider is no longer a text field')
+  assert.equal(modelSelect(renderer), undefined, 'follow mode does not show the fixed-model selector')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel accepts Chinese vault names and rejects invalid characters', async () => {
+  const config = sampleConfig()
+  const calls = []
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'save') {
+      calls.push(payload)
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'vault.0.id').props.onChange({ target: { value: '我的 知识库' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-error': 'validation' })), /名称需以中文、字母或数字开头/)
+
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'vault.0.id').props.onChange({ target: { value: '-我的知识库' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
+
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'vault.0.id').props.onChange({ target: { value: '我的知识库-2026' } })
+  })
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0)
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].config.vaults[0].id, '我的知识库-2026')
+  assert.equal(calls[0].config.vaults[0].path, '~/.dsh/kb/work')
+  assert.equal(calls[0].config.distill.modelMode, 'follow')
+  assert.match(visibleStatus(renderer), /已保存/)
   await TestRenderer.act(async () => { renderer.unmount() })
 })
 
@@ -261,6 +398,7 @@ test('settings panel recovers when a save response is lost during plugin reload'
   let current = sampleConfig()
   let reads = 0
   const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
     if (endpoint === 'read') {
       reads += 1
       return { ok: true, value: { config: current, savable: true } }
@@ -273,14 +411,15 @@ test('settings panel recovers when a save response is lost during plugin reload'
   }
   const { renderer } = await mountPanel(call)
   await TestRenderer.act(async () => {
-    fieldTextarea(renderer, 'daily.watchPackages').props.onChange({ target: { value: '@deepseek-ai/dsh\ndsh-better-sidebar\ndsh-timeline' } })
+    fieldInput(renderer, 'recall.maxQueryChars').props.onChange({ target: { value: '700' } })
   })
   await TestRenderer.act(async () => {
     byAction(renderer, 'save')[0].props.onClick()
     await new Promise(resolve => setTimeout(resolve, 900))
   })
   assert.ok(reads >= 2, `expected a read-back after the lost save response, got ${reads}`)
-  assert.deepEqual([...current.daily.watchPackages], ['@deepseek-ai/dsh', 'dsh-better-sidebar', 'dsh-timeline'])
+  assert.equal(current.recall.maxQueryChars, 700)
+  assert.equal(current.distill.modelMode, 'follow')
   assert.match(renderer.root.findAllByType('span').map(node => node.children.join('')).join(' '), /已保存/)
   await TestRenderer.act(async () => { renderer.unmount() })
 })
@@ -290,6 +429,7 @@ test('settings panel confirms a lost save response after Host normalization', as
   let current = sampleConfig()
   let reads = 0
   const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
     if (endpoint === 'read') {
       reads += 1
       return { ok: true, value: { config: current, savable: true, meta } }
@@ -304,11 +444,6 @@ test('settings panel confirms a lost save response after Host normalization', as
           model: payload.config.distill.model.trim(),
           reasoningEffort: payload.config.distill.reasoningEffort.trim(),
         },
-        daily: {
-          ...payload.config.daily,
-          reportDir: payload.config.daily.reportDir.trim(),
-          watchPackages: [...new Set(payload.config.daily.watchPackages.map(item => item.trim()).filter(Boolean))],
-        },
       }
       throw new Error('connection closed while plugin reloaded')
     }
@@ -317,7 +452,7 @@ test('settings panel confirms a lost save response after Host normalization', as
   const { renderer } = await mountPanel(call)
   await TestRenderer.act(async () => {
     fieldInput(renderer, 'vault.0.path').props.onChange({ target: { value: '~/.dsh/kb/work ' } })
-    fieldTextarea(renderer, 'daily.watchPackages').props.onChange({ target: { value: '@deepseek-ai/dsh\n@deepseek-ai/dsh\ndsh-better-sidebar' } })
+    fieldInput(renderer, 'distill.reasoningEffort').props.onChange({ target: { value: ' high ' } })
   })
   await TestRenderer.act(async () => {
     byAction(renderer, 'save')[0].props.onClick()
@@ -326,14 +461,17 @@ test('settings panel confirms a lost save response after Host normalization', as
   assert.ok(reads >= 2, `expected a read-back after the lost save response, got ${reads}`)
   assert.match(visibleStatus(renderer), /已保存/)
   assert.equal(fieldInput(renderer, 'vault.0.path').props.value, '~/.dsh/kb/work')
+  assert.equal(fieldInput(renderer, 'distill.reasoningEffort').props.value, 'high')
+  assert.equal(current.distill.modelMode, 'follow')
   await TestRenderer.act(async () => { renderer.unmount() })
 })
 
 test('settings panel turns a read timeout into an error with retry', async () => {
-  let attempts = 0
+  let reads = 0
   const call = (endpoint, payload, signal) => {
-    attempts += 1
-    if (attempts === 1) {
+    if (endpoint === 'models') return Promise.resolve({ ok: true, value: sampleCatalog() })
+    reads += 1
+    if (reads === 1) {
       return new Promise((_, reject) => {
         const fail = () => reject(new Error('aborted'))
         if (signal.aborted) fail()
@@ -359,6 +497,7 @@ test('settings panel turns a read timeout into an error with retry', async () =>
 test('settings panel asks before a dirty reload discards edits', async () => {
   let reads = 0
   const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
     reads += 1
     return { ok: true, value: { config: sampleConfig(), savable: true } }
   }
@@ -385,13 +524,23 @@ test('settings panel asks before a dirty reload discards edits', async () => {
 })
 
 test('settings panel exposes hint associations, privacy warning and labelled vault actions', async () => {
-  const call = async () => ({ ok: true, value: { config: sampleConfig(), savable: true } })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: sampleConfig(), savable: true } }
+  }
   const { renderer } = await mountPanel(call)
   const limit = fieldInput(renderer, 'recall.limit')
   const describedBy = limit.props['aria-describedby']
   assert.ok(describedBy)
   assert.ok(renderer.root.findByProps({ id: describedBy }), 'the hint id must resolve to the visible hint')
-  assert.ok(renderer.root.findByProps({ 'data-pkb-privacy': 'distill' }), 'auto mode shows the privacy warning')
+  let privacy = renderer.root.findByProps({ 'data-pkb-privacy': 'distill' })
+  assert.equal(privacy.props['data-pkb-privacy-source'], 'follow', 'auto mode follows the conversation by default')
+  assert.match(textContent(privacy), /归档会话最后请求的模型/)
+  const followRadio = modelModeRadio(renderer, 'follow')
+  assert.equal(followRadio.props.checked, true)
+  assert.equal(modelModeRadio(renderer, 'fixed').props.checked, false)
+  const radioHint = renderer.root.findByProps({ id: followRadio.props['aria-describedby'] })
+  assert.match(textContent(radioHint), /无请求记录时用 DSH 默认模型/)
 
   const remove = byAction(renderer, 'remove-vault')[0]
   assert.match(remove.props['aria-label'], /知识库 #1/)
@@ -399,6 +548,9 @@ test('settings panel exposes hint associations, privacy warning and labelled vau
   const select = renderer.root.findByProps({ 'data-pkb-field': 'distill.mode' }).findByType('select')
   await TestRenderer.act(async () => { select.props.onChange({ target: { value: 'rule' } }) })
   assert.equal(renderer.root.findAllByProps({ 'data-pkb-privacy': 'distill' }).length, 0)
+  await TestRenderer.act(async () => { renderer.root.findByProps({ 'data-pkb-field': 'distill.mode' }).findByType('select').props.onChange({ target: { value: 'auto' } }) })
+  privacy = renderer.root.findByProps({ 'data-pkb-privacy': 'distill' })
+  assert.equal(privacy.props['data-pkb-privacy-source'], 'follow')
 
   const statuses = renderer.root.findAll(node => node.type === 'span' && typeof node.props.className === 'string' && node.props.className.includes('pkb-status'))
   assert.ok(statuses.length >= 2)
@@ -407,10 +559,11 @@ test('settings panel exposes hint associations, privacy warning and labelled vau
 })
 
 test('settings panel shows read errors and retries', async () => {
-  let attempts = 0
+  let reads = 0
   const call = async endpoint => {
-    attempts += 1
-    if (attempts === 1) return { ok: false, error: { code: 'personal-kb/read-failed', message: 'Host is still starting' } }
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    reads += 1
+    if (reads === 1) return { ok: false, error: { code: 'personal-kb/read-failed', message: 'Host is still starting' } }
     return { ok: true, value: { config: sampleConfig(), savable: true } }
   }
   const { renderer } = await mountPanel(call)
@@ -422,6 +575,355 @@ test('settings panel shows read errors and retries', async () => {
   assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'load' }).length, 0)
   assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
   await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel switches the model source, groups the shared catalog and saves the fixed route', async () => {
+  let current = sampleConfig()
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config: current, savable: true } }
+    if (endpoint === 'save') {
+      current = payload.config
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-field': 'distill.provider' }).length, 0, 'provider text input is removed')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-field': 'distill.model' }).length, 0, 'follow mode hides the fixed-model selector')
+  assert.equal(calls.filter(entry => entry.endpoint === 'models').length, 1, 'the panel loads the model catalog once on mount')
+
+  const source = renderer.root.findByProps({ 'data-pkb-field': 'distill.modelMode' })
+  assert.match(textContent(source), /模型来源/)
+  assert.match(textContent(source), /跟随对话/)
+  assert.match(textContent(source), /使用归档会话最后请求的模型；无请求记录时用 DSH 默认模型。/)
+  assert.match(textContent(source), /固定模型/)
+  assert.match(textContent(source), /始终使用所选模型，与归档会话无关。/)
+  assert.equal(modelModeRadio(renderer, 'follow').props.checked, true)
+  assert.equal(modelModeRadio(renderer, 'fixed').props.checked, false)
+  assert.equal(renderer.root.findByProps({ 'data-pkb-privacy': 'distill' }).props['data-pkb-privacy-source'], 'follow')
+
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(modelModeRadio(renderer, 'fixed').props.checked, true)
+  assert.equal(modelModeRadio(renderer, 'follow').props.checked, false)
+  const privacy = renderer.root.findByProps({ 'data-pkb-privacy': 'distill' })
+  assert.equal(privacy.props['data-pkb-privacy-source'], 'fixed')
+  assert.match(textContent(privacy), /下方固定的模型服务商/)
+  assert.match(textContent(privacy), /不含工具调用与系统消息/)
+  assert.equal(byAction(renderer, 'refresh-models').length, 1)
+  assert.equal(byAction(renderer, 'retry-models').length, 0)
+
+  // The catalog default wins over the first provider group when switching to fixed.
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  assert.equal(modelSelect(renderer).props.disabled, false)
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-field': 'distill.model' }).length, 1)
+  assert.deepEqual(
+    modelOptgroups(renderer).map(group => [group.props['data-pkb-model-group'], group.props.label]),
+    [
+      ['deepseek-account', 'DeepSeek 账号'],
+      ['deepseek-official', 'DeepSeek API'],
+      ['openai', 'OpenAI'],
+    ],
+  )
+  const optionTexts = group => group.findAllByType('option').map(option => textContent(option))
+  assert.deepEqual(
+    modelOptgroups(renderer).map(optionTexts),
+    [['DeepSeek V4'], ['DeepSeek Chat', 'DeepSeek Reasoner'], ['GPT-4o']],
+  )
+
+  const gptOption = modelOptgroups(renderer)[2].findAllByType('option')[0]
+  await TestRenderer.act(async () => {
+    modelSelect(renderer).props.onChange({ target: { value: gptOption.props.value } })
+  })
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('openai', 'gpt-4o'))
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  let saves = calls.filter(entry => entry.endpoint === 'save')
+  assert.equal(saves.length, 1)
+  assert.equal(saves[0].payload.config.distill.modelMode, 'fixed')
+  assert.equal(saves[0].payload.config.distill.provider, 'openai')
+  assert.equal(saves[0].payload.config.distill.model, 'gpt-4o')
+  assert.match(visibleStatus(renderer), /已保存/)
+
+  // Following the conversation keeps the remembered fixed route but stops using it.
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'follow').props.onChange({ target: { value: 'follow' } })
+  })
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-field': 'distill.model' }).length, 0)
+  assert.equal(renderer.root.findByProps({ 'data-pkb-privacy': 'distill' }).props['data-pkb-privacy-source'], 'follow')
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  saves = calls.filter(entry => entry.endpoint === 'save')
+  assert.equal(saves.length, 2)
+  assert.equal(saves[1].payload.config.distill.modelMode, 'follow')
+  assert.equal(saves[1].payload.config.distill.provider, 'openai')
+  assert.equal(saves[1].payload.config.distill.model, 'gpt-4o')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel infers modelMode for legacy configuration', async () => {
+  let current = legacyConfig({ provider: 'deepseek-official', model: 'deepseek-reasoner' })
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config: current, savable: true } }
+    if (endpoint === 'save') {
+      current = payload.config
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(modelModeRadio(renderer, 'fixed').props.checked, true, 'a legacy provider/model pair means fixed')
+  assert.equal(modelModeRadio(renderer, 'follow').props.checked, false)
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-reasoner'))
+  assert.equal(renderer.root.findByProps({ 'data-pkb-privacy': 'distill' }).props['data-pkb-privacy-source'], 'fixed')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0)
+
+  // Editing another field persists the inferred mode together with the old route.
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '7' } })
+  })
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  const saved = calls.find(entry => entry.endpoint === 'save')
+  assert.equal(saved.payload.config.distill.modelMode, 'fixed')
+  assert.equal(saved.payload.config.distill.provider, 'deepseek-official')
+  assert.equal(saved.payload.config.distill.model, 'deepseek-reasoner')
+  await TestRenderer.act(async () => { renderer.unmount() })
+
+  // A legacy profile without a route follows the archived conversation.
+  const legacyFollow = legacyConfig()
+  const followCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: legacyFollow, savable: true } }
+  }
+  const second = await mountPanel(followCall)
+  assert.equal(modelModeRadio(second.renderer, 'follow').props.checked, true)
+  assert.equal(modelModeRadio(second.renderer, 'fixed').props.checked, false)
+  assert.equal(modelSelect(second.renderer), undefined)
+  assert.equal(second.renderer.root.findByProps({ 'data-pkb-privacy': 'distill' }).props['data-pkb-privacy-source'], 'follow')
+  await TestRenderer.act(async () => { second.renderer.unmount() })
+})
+
+test('settings panel keeps a remembered fixed route when following the conversation', async () => {
+  const config = configWithDistill({ modelMode: 'follow', provider: 'openai', model: 'gpt-4o' })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config, savable: true } }
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(modelModeRadio(renderer, 'follow').props.checked, true)
+  assert.equal(modelSelect(renderer), undefined)
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('openai', 'gpt-4o'), 'the remembered route wins over the catalog default')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel marks a saved fixed model missing from the catalog as unavailable', async () => {
+  const config = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-account', model: 'deepseek-legacy' })
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config, savable: true } }
+    if (endpoint === 'save') return { ok: true, value: { saved: true, config: payload.config } }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  const select = modelSelect(renderer)
+  assert.ok(select)
+  assert.equal(select.props.value, modelChoiceValue('deepseek-account', 'deepseek-legacy'))
+  assert.equal(select.props.disabled, false, 'other catalog models stay selectable')
+  const groups = modelOptgroups(renderer)
+  assert.deepEqual(groups.map(group => group.props['data-pkb-model-group']), ['saved', 'deepseek-account', 'deepseek-official', 'openai'])
+  assert.equal(groups[0].props.label, '已保存的选择')
+  const unavailable = groups[0].findAllByType('option')
+  assert.equal(unavailable.length, 1)
+  assert.equal(textContent(unavailable[0]), 'DeepSeek 账号 / deepseek-legacy (不可用)')
+  assert.equal(unavailable[0].props['data-pkb-model-unavailable'], 'true')
+  assert.equal(unavailable[0].props['data-pkb-model-option'], 'deepseek-account/deepseek-legacy')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0, 'an unavailable saved model still passes client validation')
+
+  // The catalog does not block saving unrelated settings, and the saved route is kept.
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '6' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  const saved = calls.find(entry => entry.endpoint === 'save')
+  assert.equal(saved.payload.config.distill.modelMode, 'fixed')
+  assert.equal(saved.payload.config.distill.provider, 'deepseek-account')
+  assert.equal(saved.payload.config.distill.model, 'deepseek-legacy')
+  await TestRenderer.act(async () => { renderer.unmount() })
+
+  // A provider that is absent from the catalog falls back to its raw id in the label.
+  const unknown = configWithDistill({ modelMode: 'fixed', provider: 'removed-provider', model: 'old-model' })
+  const unknownCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: unknown, savable: true } }
+  }
+  const second = await mountPanel(unknownCall)
+  const unknownOption = modelOptgroups(second.renderer)[0].findAllByType('option')[0]
+  assert.equal(textContent(unknownOption), 'removed-provider / old-model (不可用)')
+  await TestRenderer.act(async () => { second.renderer.unmount() })
+})
+
+test('settings panel reports model catalog failures without blocking configuration save and recovers on retry', async () => {
+  let modelsFail = true
+  let modelCalls = 0
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'models') {
+      modelCalls += 1
+      if (modelsFail) return { ok: false, error: { code: 'personal-kb/models-failed', message: 'model catalog is offline' } }
+      return { ok: true, value: sampleCatalog() }
+    }
+    if (endpoint === 'read') return { ok: true, value: { config: sampleConfig(), savable: true } }
+    if (endpoint === 'save') return { ok: true, value: { saved: true, config: payload.config } }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+
+  // A failed catalog does not block receiving or saving configuration.
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '8' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.match(visibleStatus(renderer), /已保存/)
+
+  // Fixed mode surfaces the catalog error, retry button and missing-model validation.
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  const banner = renderer.root.findByProps({ 'data-pkb-models-error': 'load' })
+  assert.match(textContent(banner), /无法加载模型目录/)
+  assert.match(textContent(banner), /model catalog is offline/)
+  assert.equal(byAction(renderer, 'retry-models').length, 1)
+  assert.equal(byAction(renderer, 'refresh-models').length, 1)
+  assert.equal(modelSelect(renderer).props.disabled, true)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-error': 'validation' })), /固定模式需要选择一个模型。/)
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
+
+  modelsFail = false
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'retry-models')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(modelCalls, 2)
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-models-error': 'load' }).length, 0)
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'), 'the late catalog selects its default')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0)
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel handles model catalog loading, empty and partial-failure states', async () => {
+  // Loading: the catalog request stays pending while configuration is already usable.
+  let resolveModels
+  const pendingModels = new Promise(resolve => { resolveModels = resolve })
+  const loadingCall = async endpoint => {
+    if (endpoint === 'models') return pendingModels
+    return { ok: true, value: { config: sampleConfig(), savable: true } }
+  }
+  const loading = await mountPanel(loadingCall)
+  assert.ok(fieldInput(loading.renderer, 'recall.limit'), 'configuration renders while the catalog is still loading')
+  await TestRenderer.act(async () => {
+    modelModeRadio(loading.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(loading.renderer.root.findAllByProps({ 'data-pkb-models-state': 'loading' }).length, 1)
+  assert.match(textContent(loading.renderer.root.findByProps({ 'data-pkb-models-state': 'loading' })), /正在加载模型/)
+  assert.equal(modelSelect(loading.renderer).props.disabled, true)
+  assert.equal(byAction(loading.renderer, 'refresh-models')[0].props.disabled, true)
+  assert.match(textContent(loading.renderer.root.findByProps({ 'data-pkb-error': 'validation' })), /固定模式需要选择一个模型。/)
+  await TestRenderer.act(async () => {
+    resolveModels({ ok: true, value: sampleCatalog({ default: null }) })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(loading.renderer.root.findAllByProps({ 'data-pkb-models-state': 'loading' }).length, 0)
+  // Without a catalog default, the first model in provider order is selected.
+  assert.equal(modelSelect(loading.renderer).props.value, modelChoiceValue('deepseek-account', 'deepseek-v4'))
+  assert.equal(loading.renderer.root.findAllByProps({ 'data-pkb-error': 'validation' }).length, 0)
+  await TestRenderer.act(async () => { loading.renderer.unmount() })
+
+  // Empty catalog: a clear notice and the missing-model validation.
+  const emptyCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: { groups: [], failures: [], default: null } }
+    return { ok: true, value: { config: sampleConfig(), savable: true } }
+  }
+  const empty = await mountPanel(emptyCall)
+  await TestRenderer.act(async () => {
+    modelModeRadio(empty.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(empty.renderer.root.findAllByProps({ 'data-pkb-models-state': 'empty' }).length, 1)
+  assert.match(textContent(empty.renderer.root.findByProps({ 'data-pkb-models-state': 'empty' })), /没有可用的模型/)
+  assert.match(textContent(empty.renderer.root.findByProps({ 'data-pkb-error': 'validation' })), /固定模式需要选择一个模型。/)
+  assert.equal(byAction(empty.renderer, 'save')[0].props.disabled, true)
+  await TestRenderer.act(async () => { empty.renderer.unmount() })
+
+  // Partial failure: the warning names failed providers; refresh replaces the catalog.
+  let catalogMode = 'partial'
+  let modelCalls = 0
+  const refreshCall = async endpoint => {
+    if (endpoint === 'models') {
+      modelCalls += 1
+      if (catalogMode === 'partial') {
+        return {
+          ok: true,
+          value: sampleCatalog({
+            groups: [{ id: 'deepseek-official', name: 'DeepSeek API', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] }],
+            failures: [{ id: 'openai', name: 'OpenAI', message: 'missing API key' }],
+          }),
+        }
+      }
+      return { ok: true, value: sampleCatalog() }
+    }
+    return { ok: true, value: { config: sampleConfig(), savable: true } }
+  }
+  const partial = await mountPanel(refreshCall)
+  await TestRenderer.act(async () => {
+    modelModeRadio(partial.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  const notice = partial.renderer.root.findByProps({ 'data-pkb-notice': 'models-partial' })
+  assert.match(textContent(notice), /部分模型服务商加载失败/)
+  assert.match(textContent(notice), /OpenAI/)
+  assert.match(textContent(notice), /missing API key/)
+  assert.equal(modelSelect(partial.renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  catalogMode = 'full'
+  await TestRenderer.act(async () => {
+    byAction(partial.renderer, 'refresh-models')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(modelCalls, 2)
+  assert.equal(partial.renderer.root.findAllByProps({ 'data-pkb-notice': 'models-partial' }).length, 0)
+  assert.deepEqual(
+    modelOptgroups(partial.renderer).map(group => group.props.label),
+    ['DeepSeek 账号', 'DeepSeek API', 'OpenAI'],
+  )
+  await TestRenderer.act(async () => { partial.renderer.unmount() })
 })
 
 const WORKSPACE_ROWS = [
@@ -531,6 +1033,40 @@ test('workspace knowledge-base section handles empty vaults, save failure and lo
   })
   assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /保存失败：disk is read-only/)
   assert.equal(renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.value, '')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('workspace knowledge-base section displays and saves Chinese vault names', async () => {
+  const vaults = [
+    { id: '我的知识库', path: 'C:/Users/test/.dsh/kb/zh', default: true },
+    { id: 'general', path: 'C:/Users/test/.dsh/kb/general', default: false },
+  ]
+  const calls = []
+  let assignments = {}
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'workspace-read') return { ok: true, value: { vaults, assignments } }
+    if (endpoint === 'workspace-save') {
+      assignments = payload.vaultId === null ? {} : { [payload.workspaceId]: payload.vaultId }
+      return { ok: true, value: { vaults, assignments } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountWorkspaceSection(call)
+  const select = renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' })
+  assert.deepEqual(
+    select.findAllByType('option').map(option => textContent(option)),
+    ['自动（按路径前缀 + 默认库）', '我的知识库 (默认库)', 'general'],
+  )
+  await TestRenderer.act(async () => {
+    select.props.onChange({ target: { value: '我的知识库' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.deepEqual({ ...calls.find(entry => entry.endpoint === 'workspace-save').payload }, {
+    workspaceId: 'ws-a',
+    vaultId: '我的知识库',
+  })
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /已保存：Alpha → 我的知识库/)
   await TestRenderer.act(async () => { renderer.unmount() })
 })
 

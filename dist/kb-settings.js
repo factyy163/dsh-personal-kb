@@ -1,10 +1,12 @@
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { resolveConfig } from './config.js';
+import { loadModelCatalog } from './kb-model-catalog.js';
 /** Authenticated Connection RPC channel used by the bundle's Client settings page. */
 export const SETTINGS_RPC_CHANNEL = '/personal-kb';
 export const SETTINGS_RPC_READ = 'read';
 export const SETTINGS_RPC_SAVE = 'save';
+export const SETTINGS_RPC_MODELS = 'models';
 export const SETTINGS_RPC_WORKSPACE_READ = 'workspace-read';
 export const SETTINGS_RPC_WORKSPACE_SAVE = 'workspace-save';
 function isRecord(value) {
@@ -47,11 +49,6 @@ export function editableConfig(config) {
         })),
         recall: { ...config.recall },
         distill: { ...config.distill },
-        daily: {
-            ...config.daily,
-            reportDir: contractHomePath(config.daily.reportDir),
-            watchPackages: [...config.daily.watchPackages],
-        },
     };
 }
 /**
@@ -66,20 +63,14 @@ export function validateSettingsPayload(payload) {
     if (!Array.isArray(raw.vaults) || raw.vaults.some(vault => !isRecord(vault))) {
         throw new Error('vaults must be an array of objects');
     }
-    if (!isRecord(raw.recall) || !isRecord(raw.distill) || !isRecord(raw.daily)) {
-        throw new Error('recall, distill and daily must be objects');
+    if (!isRecord(raw.recall) || !isRecord(raw.distill)) {
+        throw new Error('recall and distill must be objects');
     }
-    const resolved = resolveConfig({
+    return editableConfig(resolveConfig({
         vaults: raw.vaults,
         recall: raw.recall,
         distill: raw.distill,
-        daily: raw.daily,
-    });
-    const distill = resolved.distill;
-    if ((distill.provider === '') !== (distill.model === '')) {
-        throw new Error('distill.provider and distill.model must both be set or both be empty');
-    }
-    return editableConfig(resolved);
+    }));
 }
 function resolveEditableEntry(deps, editor) {
     const own = deps.getEntry();
@@ -126,14 +117,29 @@ export function createSettingsRpcHandler(deps) {
                     return failure('personal-kb/config-unavailable', 'Configuration cannot be saved in this profile (config editor is unavailable).');
                 }
                 const next = validateSettingsPayload(payload);
-                await editor.edit(entry, current => ({
-                    ...current,
-                    vaults: next.vaults,
-                    recall: next.recall,
-                    distill: next.distill,
-                    daily: next.daily,
-                }));
+                await editor.edit(entry, current => {
+                    // Drop the legacy `daily` section when saving from a profile that
+                    // still carries it; the feature no longer exists.
+                    const { daily: _legacyDaily, ...rest } = current;
+                    return {
+                        ...rest,
+                        vaults: next.vaults,
+                        recall: next.recall,
+                        distill: next.distill,
+                    };
+                });
                 return { ok: true, value: { saved: true, config: next, meta: hostMeta() } };
+            }
+            if (endpoint === SETTINGS_RPC_MODELS) {
+                if (deps.getModelCatalog === undefined) {
+                    return failure('personal-kb/models-unavailable', 'Model catalog is unavailable in this profile.');
+                }
+                const catalog = await deps.getModelCatalog();
+                signal.throwIfAborted();
+                if (catalog === undefined) {
+                    return failure('personal-kb/models-unavailable', 'Model catalog is unavailable in this profile.');
+                }
+                return { ok: true, value: catalog };
             }
             if (endpoint === SETTINGS_RPC_WORKSPACE_READ) {
                 const adapter = deps.workspaceVaults;
@@ -189,11 +195,13 @@ export function createSettingsRpcHandler(deps) {
             deps.logger?.warn?.(`personal-kb: settings RPC ${String(endpoint)} failed: ${message}`);
             const code = endpoint === SETTINGS_RPC_WORKSPACE_READ || endpoint === SETTINGS_RPC_WORKSPACE_SAVE
                 ? `personal-kb/${String(endpoint)}-failed`
-                : endpoint === SETTINGS_RPC_SAVE
-                    ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('daily.') || message.includes('recall.') || message.includes('vault '))
-                        ? 'personal-kb/invalid-config'
-                        : 'personal-kb/save-failed'
-                    : 'personal-kb/read-failed';
+                : endpoint === SETTINGS_RPC_MODELS
+                    ? 'personal-kb/models-failed'
+                    : endpoint === SETTINGS_RPC_SAVE
+                        ? (message.startsWith('personal-kb:') || message.includes('vaults') || message.includes('distill.') || message.includes('recall.') || message.includes('vault '))
+                            ? 'personal-kb/invalid-config'
+                            : 'personal-kb/save-failed'
+                        : 'personal-kb/read-failed';
             return failure(code, message);
         }
     };
@@ -223,6 +231,7 @@ export function installSettingsRpc(ctx, getConfig, logger, options = {}) {
                 getEntry: () => ctx.fiber?.entry,
                 getEditor: () => getEditor(scope),
                 getConfig,
+                getModelCatalog: options.getModelCatalog ?? (() => loadModelCatalog(ctx, logger)),
                 workspaceVaults: options.workspaceVaults,
                 logger,
             });

@@ -11,9 +11,6 @@ importers:
       '@deepseek-ai/cordis':
         specifier: 4.3.0
         version: 4.3.0
-      '@deepseek-ai/cordis-plugin-timer':
-        specifier: 1.4.0
-        version: 1.4.0(@deepseek-ai/cordis@4.3.0)
       '@deepseek-ai/dsh-agent':
         specifier: 0.4.0-rc.1
         version: 0.4.0-rc.1(ae289b317491f6762cb7fe426dd5faa7)
@@ -55,11 +52,6 @@ importers:
         version: 6.0.3
 
 packages:
-
-  '@deepseek-ai/cordis-plugin-timer@1.4.0':
-    resolution: {integrity: sha512-jbjBDY1qt7w+pe5r0X02fTtF9XAZVaGo7LgCufcS3BBNdv3EiRrlwTaVJTjgm81myElnM1gCPuQSmnPkjz/tRQ==}
-    peerDependencies:
-      '@deepseek-ai/cordis': ~4.3.0
 
   '@deepseek-ai/cordis@4.3.0':
     resolution: {integrity: sha512-oVKaSWrYDQ3W/KBWOXI7cdr4fBOODBP1liIwLc7QsXP1iJ4otXBGinqWgq/dHy5FmaTqkiZ2XjNYNBzg/fivNw==}
@@ -393,11 +385,6 @@ packages:
     resolution: {integrity: sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA==}
 
 snapshots:
-
-  '@deepseek-ai/cordis-plugin-timer@1.4.0(@deepseek-ai/cordis@4.3.0)':
-    dependencies:
-      '@deepseek-ai/cordis': 4.3.0
-      '@deepseek-ai/cosmokit': 1.11.0
 
   '@deepseek-ai/cordis@4.3.0':
     dependencies:
