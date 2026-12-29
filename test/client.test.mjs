@@ -31,19 +31,65 @@ const MODEL_CATALOG = {
       id: 'deepseek-official',
       name: 'DeepSeek API',
       models: [
-        { id: 'deepseek-chat', name: 'DeepSeek Chat' },
-        { id: 'deepseek-reasoner', name: 'DeepSeek Reasoner' },
+        {
+          id: 'deepseek-chat',
+          name: 'DeepSeek Chat',
+          reasoning: {
+            efforts: [
+              { id: 'off', name: 'Off' },
+              { id: 'low', name: 'Low' },
+              { id: 'medium', name: 'Medium' },
+              { id: 'high', name: 'High' },
+            ],
+            defaultEffort: 'medium',
+          },
+        },
+        {
+          id: 'deepseek-reasoner',
+          name: 'DeepSeek Reasoner',
+          reasoning: {
+            efforts: [
+              { id: 'low', name: 'Low' },
+              { id: 'high', name: 'High' },
+              { id: 'xhigh', name: 'Extra High' },
+            ],
+          },
+        },
       ],
     },
     {
       id: 'deepseek-account',
       name: 'DeepSeek Account',
-      models: [{ id: 'deepseek-v4', name: 'DeepSeek V4' }],
+      models: [
+        {
+          id: 'deepseek-v4',
+          name: 'DeepSeek V4',
+          reasoning: {
+            efforts: [
+              { id: 'off', name: 'Off' },
+              { id: 'high', name: 'High' },
+              { id: 'max', name: 'Max' },
+            ],
+          },
+        },
+      ],
     },
     {
       id: 'openai',
       name: 'OpenAI',
-      models: [{ id: 'gpt-4o', name: 'GPT-4o' }],
+      models: [
+        {
+          id: 'gpt-4o',
+          name: 'GPT-4o',
+          reasoning: {
+            efforts: [
+              { id: 'minimal', name: 'Minimal' },
+              { id: 'high', name: 'High' },
+              { id: 'turbo', name: 'Turbo' },
+            ],
+          },
+        },
+      ],
     },
   ],
   failures: [],
@@ -178,6 +224,33 @@ function modelOptgroups(renderer) {
   return select.findAllByType('optgroup')
 }
 
+function effortSelect(renderer) {
+  return renderer.root.findAll(node => node.type === 'select' && node.props['data-pkb-effort-select'] !== undefined)[0]
+}
+
+function effortOptions(renderer) {
+  const select = effortSelect(renderer)
+  assert.ok(select, 'expected a reasoning-effort select')
+  return select.findAllByType('option')
+}
+
+function effortOptionTexts(renderer) {
+  return effortOptions(renderer).map(option => textContent(option))
+}
+
+async function chooseEffort(renderer, value) {
+  await TestRenderer.act(async () => {
+    effortSelect(renderer).props.onChange({ target: { value } })
+  })
+}
+
+async function chooseModel(renderer, provider, model) {
+  const option = renderer.root.findByProps({ 'data-pkb-model-option': `${provider}/${model}` })
+  await TestRenderer.act(async () => {
+    modelSelect(renderer).props.onChange({ target: { value: option.props.value } })
+  })
+}
+
 function textContent(node) {
   if (typeof node === 'string') return node
   if (typeof node === 'number') return String(node)
@@ -238,6 +311,14 @@ test('client locale keeps English and Chinese model-source copy in sync', () => 
   assert.equal(zh['models.account'], 'DeepSeek 账号')
   assert.equal(en['models.unavailable'], 'Unavailable')
   assert.equal(zh['models.unavailable'], '不可用')
+  assert.equal(en['distill.reasoningEffort'], 'Reasoning effort')
+  assert.equal(zh['distill.reasoningEffort'], '推理等级')
+  assert.equal(en['distill.reasoningEffort.auto'], 'Auto (lowest level)')
+  assert.equal(zh['distill.reasoningEffort.auto'], '自动（模型最低等级）')
+  assert.match(en['distill.reasoningEffort.hint'], /lowest level the model advertises/)
+  assert.match(en['distill.reasoningEffort.hint'], /marked unavailable/)
+  assert.match(zh['distill.reasoningEffort.hint'], /模型声明的最低等级/)
+  assert.match(zh['distill.reasoningEffort.hint'], /标注不可用/)
   assert.match(en['distill.privacyWarningFollow'], /DSH default model/)
   assert.match(zh['distill.privacyWarningFollow'], /归档会话最后请求的模型/)
   assert.match(en['distill.privacyWarningFixed'], /fixed model provider selected below/)
@@ -426,7 +507,9 @@ test('settings panel recovers when a save response is lost during plugin reload'
 
 test('settings panel confirms a lost save response after Host normalization', async () => {
   const meta = { home: 'C:/Users/test', cwd: 'C:/Users/test/work', pathSeparator: '/', caseInsensitivePaths: false }
-  let current = sampleConfig()
+  // A legacy profile with untrimmed reasoning effort: normalizeConfig trims it
+  // for the select, and the read-back compares the trimmed values.
+  let current = configWithDistill({ reasoningEffort: ' high ' })
   let reads = 0
   const call = async (endpoint, payload) => {
     if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
@@ -450,9 +533,9 @@ test('settings panel confirms a lost save response after Host normalization', as
     throw new Error(`unexpected endpoint ${endpoint}`)
   }
   const { renderer } = await mountPanel(call)
+  assert.equal(effortSelect(renderer).props.value, 'high')
   await TestRenderer.act(async () => {
     fieldInput(renderer, 'vault.0.path').props.onChange({ target: { value: '~/.dsh/kb/work ' } })
-    fieldInput(renderer, 'distill.reasoningEffort').props.onChange({ target: { value: ' high ' } })
   })
   await TestRenderer.act(async () => {
     byAction(renderer, 'save')[0].props.onClick()
@@ -461,7 +544,8 @@ test('settings panel confirms a lost save response after Host normalization', as
   assert.ok(reads >= 2, `expected a read-back after the lost save response, got ${reads}`)
   assert.match(visibleStatus(renderer), /已保存/)
   assert.equal(fieldInput(renderer, 'vault.0.path').props.value, '~/.dsh/kb/work')
-  assert.equal(fieldInput(renderer, 'distill.reasoningEffort').props.value, 'high')
+  assert.equal(effortSelect(renderer).props.value, 'high')
+  assert.equal(current.distill.reasoningEffort, 'high')
   assert.equal(current.distill.modelMode, 'follow')
   await TestRenderer.act(async () => { renderer.unmount() })
 })
@@ -752,6 +836,9 @@ test('settings panel marks a saved fixed model missing from the catalog as unava
   assert.ok(select)
   assert.equal(select.props.value, modelChoiceValue('deepseek-account', 'deepseek-legacy'))
   assert.equal(select.props.disabled, false, 'other catalog models stay selectable')
+  assert.deepEqual(effortOptionTexts(renderer), [
+    '自动（模型最低等级）', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'Extra High', 'Max', 'Turbo',
+  ], 'a fixed model missing from the catalog falls back to the catalog-wide effort union')
   const groups = modelOptgroups(renderer)
   assert.deepEqual(groups.map(group => group.props['data-pkb-model-group']), ['saved', 'deepseek-account', 'deepseek-official', 'openai'])
   assert.equal(groups[0].props.label, '已保存的选择')
@@ -924,6 +1011,395 @@ test('settings panel handles model catalog loading, empty and partial-failure st
     ['DeepSeek 账号', 'DeepSeek API', 'OpenAI'],
   )
   await TestRenderer.act(async () => { partial.renderer.unmount() })
+})
+
+test('settings panel lists reasoning efforts for the selected fixed model and the catalog union in follow mode', async () => {
+  const config = sampleConfig()
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config, savable: true } }
+  }
+  const { renderer } = await mountPanel(call)
+  const field = renderer.root.findByProps({ 'data-pkb-field': 'distill.reasoningEffort' })
+  assert.match(textContent(field), /推理等级/)
+  assert.equal(field.findAllByType('input').length, 0, 'reasoning effort is no longer a text input')
+  const select = effortSelect(renderer)
+  assert.ok(select)
+  assert.equal(select.props.value, '')
+  assert.ok(renderer.root.findByProps({ id: select.props['aria-describedby'] }), 'the effort hint resolves')
+  assert.deepEqual(effortOptionTexts(renderer), [
+    '自动（模型最低等级）', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'Extra High', 'Max', 'Turbo',
+  ])
+  assert.equal(effortOptions(renderer)[0].props.value, '')
+  assert.equal(effortOptions(renderer)[0].props['data-pkb-effort-option'], 'auto')
+
+  // Fixed mode lists only the selected model's efforts, in catalog declaration order.
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'Off', 'Low', 'Medium', 'High'])
+
+  await chooseModel(renderer, 'deepseek-official', 'deepseek-reasoner')
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'Low', 'High', 'Extra High'])
+
+  await chooseModel(renderer, 'openai', 'gpt-4o')
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'Minimal', 'High', 'Turbo'])
+
+  await chooseModel(renderer, 'deepseek-account', 'deepseek-v4')
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'Off', 'High', 'Max'])
+
+  // Follow mode shows the deduplicated union in canonical order, unknown ids last.
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'follow').props.onChange({ target: { value: 'follow' } })
+  })
+  assert.deepEqual(effortOptionTexts(renderer), [
+    '自动（模型最低等级）', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'Extra High', 'Max', 'Turbo',
+  ])
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel saves the chosen reasoning effort and auto as an empty value', async () => {
+  let current = sampleConfig()
+  const payloads = []
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config: current, savable: true } }
+    if (endpoint === 'save') {
+      payloads.push(payload)
+      current = payload.config
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(effortSelect(renderer).props.value, '')
+  await chooseEffort(renderer, 'high')
+  assert.equal(effortSelect(renderer).props.value, 'high')
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(payloads.length, 1)
+  assert.equal(payloads[0].config.distill.reasoningEffort, 'high')
+  assert.match(visibleStatus(renderer), /已保存/)
+
+  await chooseEffort(renderer, '')
+  assert.equal(effortSelect(renderer).props.value, '')
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(payloads.length, 2)
+  assert.equal(payloads[1].config.distill.reasoningEffort, '')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel keeps an unsupported saved reasoning effort as unavailable until the user changes it', async () => {
+  let current = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-official', model: 'deepseek-reasoner', reasoningEffort: 'off' })
+  const calls = []
+  const call = async (endpoint, payload) => {
+    calls.push({ endpoint, payload })
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config: current, savable: true } }
+    if (endpoint === 'save') {
+      current = payload.config
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-reasoner'))
+  assert.equal(effortSelect(renderer).props.value, 'off')
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'off (不可用)', 'Low', 'High', 'Extra High'])
+  const unavailable = effortOptions(renderer).find(option => option.props['data-pkb-effort-unavailable'] === 'true')
+  assert.ok(unavailable)
+  assert.equal(unavailable.props.value, 'off')
+  assert.equal(unavailable.props['data-pkb-effort-option'], 'saved')
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, true, 'the saved effort was not silently rewritten')
+
+  // Catalog refresh and a plain re-read keep the saved effort and model.
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'refresh-models')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'reload')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(effortSelect(renderer).props.value, 'off')
+  assert.equal(modelSelect(renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-reasoner'))
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-effort-unavailable': 'true' }).length, 1)
+
+  // Saving another setting preserves the unsupported value.
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '7' } })
+  })
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  const saved = calls.find(entry => entry.endpoint === 'save')
+  assert.equal(saved.payload.config.distill.reasoningEffort, 'off')
+  assert.equal(saved.payload.config.distill.modelMode, 'fixed')
+  assert.equal(saved.payload.config.distill.provider, 'deepseek-official')
+  assert.equal(saved.payload.config.distill.model, 'deepseek-reasoner')
+
+  // The user can still switch back to auto.
+  await chooseEffort(renderer, '')
+  assert.equal(effortSelect(renderer).props.value, '')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-effort-unavailable': 'true' }).length, 0)
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）', 'Low', 'High', 'Extra High'])
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(current.distill.reasoningEffort, '')
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel keeps an unknown legacy reasoning effort and lets the user choose a valid level', async () => {
+  const config = configWithDistill({ reasoningEffort: 'ultra' })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config, savable: true } }
+  }
+  const { renderer } = await mountPanel(call)
+  assert.equal(effortSelect(renderer).props.value, 'ultra')
+  assert.deepEqual(effortOptionTexts(renderer), [
+    '自动（模型最低等级）', 'ultra (不可用)', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'Extra High', 'Max', 'Turbo',
+  ])
+  await chooseEffort(renderer, 'high')
+  assert.equal(effortSelect(renderer).props.value, 'high')
+  assert.equal(renderer.root.findAllByProps({ 'data-pkb-effort-unavailable': 'true' }).length, 0)
+  await TestRenderer.act(async () => { renderer.unmount() })
+})
+
+test('settings panel reconciles the reasoning effort when the user changes models', async () => {
+  // Direct model change: a compatible effort is kept.
+  const keptConfig = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: 'high' })
+  const keptCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: keptConfig, savable: true } }
+  }
+  const kept = await mountPanel(keptCall)
+  assert.equal(effortSelect(kept.renderer).props.value, 'high')
+  await chooseModel(kept.renderer, 'deepseek-official', 'deepseek-reasoner')
+  assert.equal(effortSelect(kept.renderer).props.value, 'high', 'the new model supports high')
+  assert.deepEqual(effortOptionTexts(kept.renderer), ['自动（模型最低等级）', 'Low', 'High', 'Extra High'])
+  await TestRenderer.act(async () => { kept.renderer.unmount() })
+
+  // Direct model change: an unsupported effort is cleared and the save carries "".
+  const clearedConfig = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: 'off' })
+  const clearedPayloads = []
+  const clearedCall = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    if (endpoint === 'read') return { ok: true, value: { config: clearedConfig, savable: true } }
+    if (endpoint === 'save') {
+      clearedPayloads.push(payload)
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const cleared = await mountPanel(clearedCall)
+  assert.equal(effortSelect(cleared.renderer).props.value, 'off')
+  await chooseModel(cleared.renderer, 'deepseek-official', 'deepseek-reasoner')
+  assert.equal(effortSelect(cleared.renderer).props.value, '', 'deepseek-reasoner does not declare off')
+  assert.equal(byAction(cleared.renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(cleared.renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(clearedPayloads[0].config.distill.reasoningEffort, '')
+  assert.equal(clearedPayloads[0].config.distill.model, 'deepseek-reasoner')
+  await TestRenderer.act(async () => { cleared.renderer.unmount() })
+
+  // Switching to a catalog model with no declared efforts also clears the effort.
+  const plainCatalog = sampleCatalog()
+  plainCatalog.groups.find(group => group.id === 'openai').models.push({ id: 'plain-model', name: 'Plain Model' })
+  const plainConfig = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-official', model: 'deepseek-chat', reasoningEffort: 'high' })
+  const plainCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: plainCatalog }
+    return { ok: true, value: { config: plainConfig, savable: true } }
+  }
+  const plain = await mountPanel(plainCall)
+  await chooseModel(plain.renderer, 'openai', 'plain-model')
+  assert.equal(effortSelect(plain.renderer).props.value, '')
+  assert.deepEqual(effortOptionTexts(plain.renderer), ['自动（模型最低等级）'])
+  await TestRenderer.act(async () => { plain.renderer.unmount() })
+
+  // Switching to fixed auto-selects the default model and reconciles against it.
+  const autoConfig = configWithDistill({ modelMode: 'follow', reasoningEffort: 'minimal' })
+  const autoCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: autoConfig, savable: true } }
+  }
+  const auto = await mountPanel(autoCall)
+  assert.equal(effortSelect(auto.renderer).props.value, 'minimal')
+  await TestRenderer.act(async () => {
+    modelModeRadio(auto.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(modelSelect(auto.renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  assert.equal(effortSelect(auto.renderer).props.value, '', 'deepseek-chat does not declare minimal')
+  await TestRenderer.act(async () => { auto.renderer.unmount() })
+
+  const autoKeepConfig = configWithDistill({ modelMode: 'follow', reasoningEffort: 'high' })
+  const autoKeepCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config: autoKeepConfig, savable: true } }
+  }
+  const autoKeep = await mountPanel(autoKeepCall)
+  await TestRenderer.act(async () => {
+    modelModeRadio(autoKeep.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(effortSelect(autoKeep.renderer).props.value, 'high', 'the catalog default supports high')
+  assert.equal(modelSelect(autoKeep.renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  await TestRenderer.act(async () => { autoKeep.renderer.unmount() })
+
+  // A late catalog load reconciles only the model auto-picked by an explicit switch to fixed.
+  const lateSwitchConfig = configWithDistill({ modelMode: 'follow', reasoningEffort: 'minimal' })
+  let resolveLate
+  const latePending = new Promise(resolve => { resolveLate = resolve })
+  const lateSwitchCall = async endpoint => {
+    if (endpoint === 'models') return latePending
+    return { ok: true, value: { config: lateSwitchConfig, savable: true } }
+  }
+  const lateSwitch = await mountPanel(lateSwitchCall)
+  await TestRenderer.act(async () => {
+    modelModeRadio(lateSwitch.renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.equal(effortSelect(lateSwitch.renderer).props.value, 'minimal', 'the pending switch does not clear the effort yet')
+  await TestRenderer.act(async () => {
+    resolveLate({ ok: true, value: sampleCatalog() })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(modelSelect(lateSwitch.renderer).props.value, modelChoiceValue('deepseek-official', 'deepseek-chat'))
+  assert.equal(effortSelect(lateSwitch.renderer).props.value, '', 'the auto-selected model does not declare minimal')
+  await TestRenderer.act(async () => { lateSwitch.renderer.unmount() })
+
+  // A late catalog load alone never rewrites a saved effort.
+  const lateKeepConfig = configWithDistill({ modelMode: 'follow', reasoningEffort: 'ultra' })
+  let resolveKeep
+  const keepPending = new Promise(resolve => { resolveKeep = resolve })
+  const lateKeepCall = async endpoint => {
+    if (endpoint === 'models') return keepPending
+    return { ok: true, value: { config: lateKeepConfig, savable: true } }
+  }
+  const lateKeep = await mountPanel(lateKeepCall)
+  await TestRenderer.act(async () => {
+    resolveKeep({ ok: true, value: sampleCatalog() })
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(effortSelect(lateKeep.renderer).props.value, 'ultra', 'a late catalog load keeps the saved effort')
+  assert.equal(lateKeep.renderer.root.findAllByProps({ 'data-pkb-effort-unavailable': 'true' }).length, 1)
+  await TestRenderer.act(async () => { lateKeep.renderer.unmount() })
+})
+
+test('settings panel falls back to the auto effort when the catalog has no reasoning metadata', async () => {
+  // Catalog without reasoning metadata: only the auto option, and saving still works.
+  const plainCatalog = sampleCatalog({
+    groups: [{ id: 'deepseek-official', name: 'DeepSeek API', models: [{ id: 'deepseek-chat', name: 'DeepSeek Chat' }] }],
+    default: { provider: 'deepseek-official', model: 'deepseek-chat' },
+  })
+  let current = sampleConfig()
+  const payloads = []
+  const call = async (endpoint, payload) => {
+    if (endpoint === 'models') return { ok: true, value: plainCatalog }
+    if (endpoint === 'read') return { ok: true, value: { config: current, savable: true } }
+    if (endpoint === 'save') {
+      payloads.push(payload)
+      current = payload.config
+      return { ok: true, value: { saved: true, config: payload.config } }
+    }
+    throw new Error(`unexpected endpoint ${endpoint}`)
+  }
+  const { renderer } = await mountPanel(call)
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）'])
+  await TestRenderer.act(async () => {
+    modelModeRadio(renderer, 'fixed').props.onChange({ target: { value: 'fixed' } })
+  })
+  assert.deepEqual(effortOptionTexts(renderer), ['自动（模型最低等级）'])
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '6' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, false)
+  await TestRenderer.act(async () => {
+    byAction(renderer, 'save')[0].props.onClick()
+    await new Promise(resolve => setTimeout(resolve, 10))
+  })
+  assert.equal(payloads[0].config.distill.reasoningEffort, '')
+  assert.equal(payloads[0].config.distill.modelMode, 'fixed')
+  await TestRenderer.act(async () => { renderer.unmount() })
+
+  // A failed catalog also leaves only auto available; the saved effort stays untouched.
+  const failConfig = configWithDistill({ reasoningEffort: 'high' })
+  const failCall = async endpoint => {
+    if (endpoint === 'models') return { ok: false, error: { message: 'catalog unavailable' } }
+    return { ok: true, value: { config: failConfig, savable: true } }
+  }
+  const failed = await mountPanel(failCall)
+  assert.equal(effortSelect(failed.renderer).props.value, 'high')
+  assert.deepEqual(effortOptionTexts(failed.renderer), ['自动（模型最低等级）', 'high (不可用)'])
+  await TestRenderer.act(async () => { failed.renderer.unmount() })
+
+  // Malformed reasoning metadata is normalized: dedupe, id fallback, optional description.
+  const malformedCatalog = {
+    groups: [{
+      id: 'deepseek-official',
+      name: 'DeepSeek API',
+      models: [{
+        id: 'deepseek-chat',
+        name: 'DeepSeek Chat',
+        reasoning: {
+          efforts: [
+            { id: 'high', name: 'High', description: 'Deep thinking' },
+            { id: 'high', name: 'Duplicate High' },
+            { id: 'low' },
+            null,
+            { id: '', name: 'No id' },
+            { id: 'medium', name: 'Medium' },
+          ],
+          defaultEffort: 'high',
+        },
+      }],
+    }],
+    failures: [],
+    default: { provider: 'deepseek-official', model: 'deepseek-chat' },
+  }
+  const malformedConfig = configWithDistill({ modelMode: 'fixed', provider: 'deepseek-official', model: 'deepseek-chat' })
+  const malformedCall = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: malformedCatalog }
+    return { ok: true, value: { config: malformedConfig, savable: true } }
+  }
+  const malformed = await mountPanel(malformedCall)
+  assert.deepEqual(effortOptionTexts(malformed.renderer), ['自动（模型最低等级）', 'High', 'low', 'Medium'])
+  const highOption = effortOptions(malformed.renderer).find(option => option.props.value === 'high')
+  assert.equal(highOption.props.title, 'Deep thinking')
+  const lowOption = effortOptions(malformed.renderer).find(option => option.props.value === 'low')
+  assert.equal(lowOption.props.title, undefined)
+  assert.match(SOURCE, /defaultEffort/, 'the normalized model keeps the optional default effort')
+  await TestRenderer.act(async () => { malformed.renderer.unmount() })
+})
+
+test('settings panel validates a legacy overlong reasoning effort', async () => {
+  const config = configWithDistill({ reasoningEffort: 'x'.repeat(70) })
+  const call = async endpoint => {
+    if (endpoint === 'models') return { ok: true, value: sampleCatalog() }
+    return { ok: true, value: { config, savable: true } }
+  }
+  const { renderer } = await mountPanel(call)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-error': 'validation' })), /推理等级最多 64 个字符/)
+  assert.equal(effortSelect(renderer).props.value, 'x'.repeat(70))
+  await TestRenderer.act(async () => {
+    fieldInput(renderer, 'recall.limit').props.onChange({ target: { value: '6' } })
+  })
+  assert.equal(byAction(renderer, 'save')[0].props.disabled, true)
+  const inline = renderer.root.findByProps({ 'data-pkb-field': 'distill.reasoningEffort' })
+    .findAll(node => typeof node.props.className === 'string' && node.props.className === 'pkb-field-error')
+  assert.match(textContent(inline[0]), /推理等级最多 64 个字符/)
+  await TestRenderer.act(async () => { renderer.unmount() })
 })
 
 const WORKSPACE_ROWS = [

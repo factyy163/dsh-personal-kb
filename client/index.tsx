@@ -88,7 +88,8 @@ const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['distill.model', 'Model', '模型'],
   ['distill.model.hint', 'Saved with the plugin as the fixed provider route. The list comes from the same model catalog as the conversation model selector.', '作为固定服务商路由随插件保存。模型列表来自与对话模型选择器同源的模型目录。'],
   ['distill.reasoningEffort', 'Reasoning effort', '推理等级'],
-  ['distill.reasoningEffort.hint', 'Empty picks the lowest level the model advertises. Examples: off, low, high.', '留空时自动选择模型声明的最低等级；可填 off、low、high 等，取决于模型。'],
+  ['distill.reasoningEffort.auto', 'Auto (lowest level)', '自动（模型最低等级）'],
+  ['distill.reasoningEffort.hint', 'Auto uses the lowest level the model advertises. Options come from the model catalog: the selected model\'s levels in fixed mode, or all catalog models\' levels when following the conversation. A saved level the current model does not support stays selected and is marked unavailable.', '自动会使用模型声明的最低等级。选项来自模型目录：固定模式为所选模型的等级，跟随对话时为目录中所有模型的等级。当前模型不支持已保存的等级时会保留选中并标注不可用。'],
   ['distill.maxTokens', 'Max output tokens (128–16000)', '最大输出 token（128–16000）'],
   ['distill.temperature', 'Temperature (0–2)', '温度（0–2）'],
   ['distill.timeoutMs', 'Call timeout, ms (1000–600000)', '调用超时，毫秒（1000–600000）'],
@@ -164,7 +165,6 @@ const RECALL_FIELDS: FieldDef[] = [
 
 const DISTILL_FIELDS: FieldDef[] = [
   { key: 'mode', kind: 'select', options: ['auto', 'llm', 'rule'] },
-  { key: 'reasoningEffort', kind: 'text', maxLength: 64, placeholder: 'off / low / high' },
   { key: 'maxTokens', kind: 'number', min: 128, max: 16000, step: 1 },
   { key: 'temperature', kind: 'number', min: 0, max: 2, step: 0.05 },
   { key: 'timeoutMs', kind: 'number', min: 1000, max: 600000, step: 1 },
@@ -304,10 +304,22 @@ function trimString(value: any): string {
 
 type DistillModelMode = 'follow' | 'fixed'
 
+interface ModelCatalogEffort {
+  id: string
+  name: string
+  description?: string
+}
+
+interface ModelCatalogReasoning {
+  efforts: ModelCatalogEffort[]
+  defaultEffort?: string
+}
+
 interface ModelCatalogModel {
   id: string
   name: string
   description?: string
+  reasoning?: ModelCatalogReasoning
 }
 
 interface ModelCatalogGroup {
@@ -339,6 +351,27 @@ function initialModelsState(): ModelsState {
   return { status: 'loading', error: '', groups: [], failures: [], defaultRoute: null }
 }
 
+/** Normalize a model's advertised reasoning efforts, keeping declaration order and first occurrences. */
+function normalizeReasoning(raw: any): ModelCatalogReasoning | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const efforts: ModelCatalogEffort[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(raw.efforts)) {
+    for (const candidate of raw.efforts) {
+      if (candidate === null || typeof candidate !== 'object') continue
+      const id = trimString(candidate.id)
+      if (id === '' || seen.has(id)) continue
+      seen.add(id)
+      const name = trimString(candidate.name)
+      const description = trimString(candidate.description)
+      efforts.push({ id, name: name === '' ? id : name, ...(description === '' ? {} : { description }) })
+    }
+  }
+  if (efforts.length === 0) return undefined
+  const defaultEffort = trimString(raw.defaultEffort)
+  return { efforts, ...(defaultEffort === '' ? {} : { defaultEffort }) }
+}
+
 /** Normalize the Host model catalog view (`{ groups, failures, default }`) for the picker. */
 function normalizeCatalog(raw: any): { groups: ModelCatalogGroup[]; failures: ModelCatalogFailure[]; defaultRoute: ModelChoice | null } {
   const source = raw !== null && typeof raw === 'object' ? raw : {}
@@ -360,7 +393,13 @@ function normalizeCatalog(raw: any): { groups: ModelCatalogGroup[]; failures: Mo
           seenModels.add(modelId)
           const name = trimString(candidate.name)
           const description = trimString(candidate.description)
-          models.push({ id: modelId, name: name === '' ? modelId : name, ...(description === '' ? {} : { description }) })
+          const reasoning = normalizeReasoning(candidate.reasoning)
+          models.push({
+            id: modelId,
+            name: name === '' ? modelId : name,
+            ...(description === '' ? {} : { description }),
+            ...(reasoning === undefined ? {} : { reasoning }),
+          })
         }
       }
       if (models.length === 0) continue
@@ -452,6 +491,67 @@ function pickDefaultModel(groups: ModelCatalogGroup[], defaultRoute: ModelChoice
   return null
 }
 
+/** Canonical reasoning-effort order used when merging every catalog model's levels. */
+const EFFORT_ORDER = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+
+function findCatalogModel(groups: ModelCatalogGroup[], provider: string, model: string): ModelCatalogModel | null {
+  for (const group of groups) {
+    if (group.id !== provider) continue
+    const found = group.models.find(entry => entry.id === model)
+    if (found !== undefined) return found
+  }
+  return null
+}
+
+/**
+ * Union of every catalog model's efforts, used in follow mode and whenever the
+ * fixed selection is not resolvable from the catalog: canonical ids first,
+ * then unknown ids in first-seen order. Ids are de-duplicated.
+ */
+function unionCatalogEfforts(groups: ModelCatalogGroup[]): ModelCatalogEffort[] {
+  const byId = new Map<string, ModelCatalogEffort>()
+  for (const group of groups) {
+    for (const model of group.models) {
+      for (const effort of model.reasoning?.efforts ?? []) {
+        if (!byId.has(effort.id)) byId.set(effort.id, effort)
+      }
+    }
+  }
+  const ordered: ModelCatalogEffort[] = []
+  for (const id of EFFORT_ORDER) {
+    const effort = byId.get(id)
+    if (effort !== undefined) ordered.push(effort)
+  }
+  for (const effort of byId.values()) {
+    if (!EFFORT_ORDER.includes(effort.id)) ordered.push(effort)
+  }
+  return ordered
+}
+
+function modelSupportsEffort(model: ModelCatalogModel, effort: string): boolean {
+  if (effort === '') return true
+  return (model.reasoning?.efforts ?? []).some(entry => entry.id === effort)
+}
+
+/**
+ * Clear a saved reasoning effort that the actively chosen model does not
+ * support. Only user-driven model changes call this: late catalog loads,
+ * refreshes and re-reads never rewrite a saved effort on their own.
+ */
+function reconcileEffortForModel(
+  distill: Record<string, any>,
+  provider: string,
+  model: string,
+  groups: ModelCatalogGroup[],
+): Record<string, any> {
+  const effort = trimString(distill.reasoningEffort)
+  if (effort === '') return distill
+  const selected = findCatalogModel(groups, provider, model)
+  if (selected === null) return distill
+  if (modelSupportsEffort(selected, effort)) return distill
+  return { ...distill, reasoningEffort: '' }
+}
+
 interface DraftConfig {
   vaults: Array<{ id: string; path: string; match: string[]; default: boolean }>
   recall: Record<string, any>
@@ -477,6 +577,7 @@ function normalizeConfig(raw: any): DraftConfig {
     const model = trimString(distill.model)
     distill.modelMode = provider !== '' && model !== '' ? 'fixed' : 'follow'
   }
+  if (typeof distill.reasoningEffort === 'string') distill.reasoningEffort = distill.reasoningEffort.trim()
   return { vaults, recall, distill }
 }
 
@@ -603,6 +704,8 @@ function validateDraft(draft: DraftConfig, t: (key: string, params?: Record<stri
   const modelMode: DistillModelMode = draft.distill.modelMode === 'fixed' ? 'fixed' : 'follow'
   if (modelMode === 'fixed' && provider === '' && model === '') problems.push(t('error.modelRequired'))
   if ((provider === '') !== (model === '')) problems.push(t('error.providerModel'))
+  const reasoningEffort = trimString(draft.distill.reasoningEffort)
+  if (reasoningEffort.length > 64) problems.push(t('error.maxLength', { label: t('distill.reasoningEffort'), max: 64 }))
   return problems
 }
 
@@ -904,6 +1007,52 @@ function ModelSelectField(props: any) {
   )
 }
 
+/**
+ * Reasoning-effort picker shared by follow and fixed modes. Options mirror the
+ * conversation model picker: the selected fixed model's declared efforts, or
+ * the union of every catalog model's efforts. A saved effort outside the
+ * options stays selected and is marked unavailable instead of being dropped.
+ */
+function ReasoningEffortField(props: any) {
+  const { label, hint, value, efforts, error, disabled, t, onChange } = props
+  const id = React.useId()
+  const hintId = `${id}-hint`
+  const errorId = `${id}-error`
+  const current = trimString(value)
+  const available: ModelCatalogEffort[] = Array.isArray(efforts) ? efforts : []
+  const unavailable = current !== '' && !available.some(effort => effort.id === current)
+  const describedBy = [hintId, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  return (
+    <div className="pkb-field pkb-wide" data-pkb-field="distill.reasoningEffort">
+      <label className="pkb-label" htmlFor={id}>{label}</label>
+      <select
+        id={id}
+        className="pkb-input"
+        data-pkb-effort-select=""
+        value={current}
+        disabled={disabled}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy}
+        onChange={(event: any) => onChange(trimString(event.target.value))}
+      >
+        <option value="" data-pkb-effort-option="auto">{t('distill.reasoningEffort.auto')}</option>
+        {unavailable ? (
+          <option value={current} data-pkb-effort-option="saved" data-pkb-effort-unavailable="true">
+            {`${current} (${t('models.unavailable')})`}
+          </option>
+        ) : null}
+        {available.map(effort => (
+          <option key={effort.id} value={effort.id} data-pkb-effort-option={effort.id} title={effort.description}>
+            {effort.name}
+          </option>
+        ))}
+      </select>
+      {hint ? <p id={hintId} className="pkb-hint">{hint}</p> : null}
+      {error ? <p id={errorId} className="pkb-field-error">{error}</p> : null}
+    </div>
+  )
+}
+
 function fieldCopy(section: string, field: FieldDef, t: (key: string) => string): { label: string; hint: string } {
   const label = t(`${section}.${field.key}`)
   const hintKey = `${section}.${field.key}.hint`
@@ -967,6 +1116,7 @@ export function ConfigPanel(props: any) {
   const mountedRef = React.useRef(true)
   const abortRef = React.useRef<AbortController | null>(null)
   const modelsAbortRef = React.useRef<AbortController | null>(null)
+  const autoSelectPendingRef = React.useRef(false)
   const readTimeoutRef = React.useRef<number>(typeof props.readTimeoutMs === 'number' ? props.readTimeoutMs : 15000)
   readTimeoutRef.current = typeof props.readTimeoutMs === 'number' ? props.readTimeoutMs : 15000
   const [phase, setPhase] = React.useState<'loading' | 'ready' | 'error'>('loading')
@@ -985,6 +1135,7 @@ export function ConfigPanel(props: any) {
     abortRef.current?.abort()
     const controller = new AbortController()
     abortRef.current = controller
+    autoSelectPendingRef.current = false
     let timedOut = false
     const timer = setTimeout(() => {
       timedOut = true
@@ -1085,6 +1236,18 @@ export function ConfigPanel(props: any) {
     if (distillProvider === '' && distillModel === '') distillModelError = t('error.modelRequired')
     else if ((distillProvider === '') !== (distillModel === '')) distillModelError = t('error.providerModel')
   }
+  const reasoningEffort = trimString(draft?.distill?.reasoningEffort)
+  // Fixed mode lists the selected model's declared efforts; follow mode, a
+  // missing selection and an unusable catalog fall back to the union.
+  const selectedReasoningModel = distillModelMode === 'fixed' && models.status === 'ready'
+    ? findCatalogModel(models.groups, distillProvider, distillModel)
+    : null
+  const reasoningEfforts: ModelCatalogEffort[] = selectedReasoningModel !== null
+    ? (selectedReasoningModel.reasoning?.efforts ?? [])
+    : unionCatalogEfforts(models.groups)
+  const reasoningEffortError = reasoningEffort.length > 64
+    ? t('error.maxLength', { label: t('distill.reasoningEffort'), max: 64 })
+    : null
 
   React.useEffect(() => {
     if (!dirty || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return undefined
@@ -1103,11 +1266,19 @@ export function ConfigPanel(props: any) {
     if (distillProvider !== '' || distillModel !== '') return
     const picked = pickDefaultModel(models.groups, models.defaultRoute)
     if (picked === null) return
+    // Only the delayed half of an explicit switch to fixed may reconcile the
+    // effort; catalog loads, refreshes and re-reads never rewrite it.
+    const reconcile = autoSelectPendingRef.current
+    autoSelectPendingRef.current = false
     setDraft(previous => {
       if (previous === null) return previous
       if (previous.distill.modelMode !== 'fixed') return previous
       if (trimString(previous.distill.provider) !== '' || trimString(previous.distill.model) !== '') return previous
-      return { ...previous, distill: { ...previous.distill, provider: picked.provider, model: picked.model } }
+      const nextDistill = { ...previous.distill, provider: picked.provider, model: picked.model }
+      return {
+        ...previous,
+        distill: reconcile ? reconcileEffortForModel(nextDistill, picked.provider, picked.model, models.groups) : nextDistill,
+      }
     })
   }, [draft, distillModelMode, distillProvider, distillModel, models])
 
@@ -1117,27 +1288,40 @@ export function ConfigPanel(props: any) {
   }
 
   const switchModelMode = (next: DistillModelMode) => {
+    const existingProvider = trimString(draft?.distill?.provider)
+    const existingModel = trimString(draft?.distill?.model)
+    const needsPick = next === 'fixed' && existingProvider === '' && existingModel === ''
+    const picked = needsPick ? pickDefaultModel(models.groups, models.defaultRoute) : null
+    // When the catalog cannot pick a model yet, the auto-selection effect
+    // finishes this user action once the catalog becomes available.
+    autoSelectPendingRef.current = needsPick && picked === null
     setDraft(previous => {
       if (previous === null) return previous
       const provider = trimString(previous.distill.provider)
       const model = trimString(previous.distill.model)
-      const patch: Record<string, any> = { modelMode: next }
-      if (next === 'fixed' && provider === '' && model === '') {
-        const picked = pickDefaultModel(models.groups, models.defaultRoute)
-        if (picked !== null) {
-          patch.provider = picked.provider
-          patch.model = picked.model
-        }
+      if (next === 'fixed' && provider === '' && model === '' && picked !== null) {
+        const nextDistill = { ...previous.distill, modelMode: 'fixed', provider: picked.provider, model: picked.model }
+        return { ...previous, distill: reconcileEffortForModel(nextDistill, picked.provider, picked.model, models.groups) }
       }
-      return { ...previous, distill: { ...previous.distill, ...patch } }
+      return { ...previous, distill: { ...previous.distill, modelMode: next } }
     })
     setMessage(null)
   }
 
   const selectFixedModel = (provider: string, model: string) => {
+    autoSelectPendingRef.current = false
+    setDraft(previous => {
+      if (previous === null) return previous
+      const nextDistill = { ...previous.distill, modelMode: 'fixed', provider, model }
+      return { ...previous, distill: reconcileEffortForModel(nextDistill, provider, model, models.groups) }
+    })
+    setMessage(null)
+  }
+
+  const selectReasoningEffort = (effort: string) => {
     setDraft(previous => previous === null ? previous : ({
       ...previous,
-      distill: { ...previous.distill, modelMode: 'fixed', provider, model },
+      distill: { ...previous.distill, reasoningEffort: effort },
     }))
     setMessage(null)
   }
@@ -1187,6 +1371,7 @@ export function ConfigPanel(props: any) {
 
   const discard = () => {
     if (baseline === null || saving) return
+    autoSelectPendingRef.current = false
     setDraft(clone(baseline))
     setConfirmReload(false)
     setMessage(null)
@@ -1231,6 +1416,7 @@ export function ConfigPanel(props: any) {
     }
     if (accepted) {
       const canonical = normalizeConfig(acceptedConfig ?? desired)
+      autoSelectPendingRef.current = false
       setBaseline(clone(canonical))
       setDraft(clone(canonical))
       if (acceptedMeta !== null) setHostMeta(acceptedMeta)
@@ -1253,6 +1439,7 @@ export function ConfigPanel(props: any) {
           const meta = result.value?.meta ?? hostMeta
           if (meta !== null && meta !== undefined) setHostMeta(meta)
           if (comparableKey(actual, meta) === comparableKey(desired, meta)) {
+            autoSelectPendingRef.current = false
             setBaseline(clone(actual))
             setDraft(clone(actual))
             setSavable(result.value?.savable !== false)
@@ -1427,25 +1614,37 @@ export function ConfigPanel(props: any) {
                   <React.Fragment key={field.key}>
                     {renderField(section, field, draft[section]?.[field.key], t, (key, value) => updateField(section, key, value), disabled)}
                     {section === 'distill' && field.key === 'mode' ? (
-                      <ModelSourceField
-                        label={t('distill.modelMode')}
-                        value={distillModelMode}
-                        disabled={disabled}
-                        t={t}
-                        onChange={switchModelMode}
-                      />
-                    ) : null}
-                    {section === 'distill' && field.key === 'mode' && distillModelMode === 'fixed' ? (
-                      <ModelSelectField
-                        value={{ provider: distillProvider, model: distillModel }}
-                        models={models}
-                        error={distillModelError}
-                        disabled={disabled}
-                        t={t}
-                        onChange={selectFixedModel}
-                        onRefresh={() => { void loadModels() }}
-                        onRetry={() => { void loadModels() }}
-                      />
+                      <>
+                        <ModelSourceField
+                          label={t('distill.modelMode')}
+                          value={distillModelMode}
+                          disabled={disabled}
+                          t={t}
+                          onChange={switchModelMode}
+                        />
+                        {distillModelMode === 'fixed' ? (
+                          <ModelSelectField
+                            value={{ provider: distillProvider, model: distillModel }}
+                            models={models}
+                            error={distillModelError}
+                            disabled={disabled}
+                            t={t}
+                            onChange={selectFixedModel}
+                            onRefresh={() => { void loadModels() }}
+                            onRetry={() => { void loadModels() }}
+                          />
+                        ) : null}
+                        <ReasoningEffortField
+                          label={t('distill.reasoningEffort')}
+                          hint={t('distill.reasoningEffort.hint')}
+                          value={reasoningEffort}
+                          efforts={reasoningEfforts}
+                          error={reasoningEffortError}
+                          disabled={disabled}
+                          t={t}
+                          onChange={selectReasoningEffort}
+                        />
+                      </>
                     ) : null}
                   </React.Fragment>
                 ))}

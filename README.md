@@ -17,7 +17,7 @@
 - **冲突不静默覆盖**：同一 `kind` 的相似条目如果出现数值/版本变化、否定极性不同或明确的变更线索，不会当作重复合并，而是保留为新条目，避免静默覆盖旧结论。
 - **失败不隐藏**：沉淀失败时调用官方 `workspaceRegistry.unarchiveSession()` 恢复会话显示；若插件卸载/崩溃留下 `queued`/`distilling` 状态，下次加载会续跑。
 - **`kb_*` 工具**：`kb_search`、`kb_add`，与自动召回共享同一个 `store.search` / `upsert`。
-- **Client 设置面板**：在 **Plugins → 个人知识库**（bundle 详情页）内直接编辑全部配置——知识库列表/中文名称/路由前缀、召回与蒸馏；归档沉淀区用“模型来源”单选（跟随对话 / 固定模型）选择抽取模型，固定模型从与对话模型选择器同源的模型目录下拉中挑选，不再手填 provider/model 文本。保存经 Host 的 `configEditor` 校验并写入当前 profile。无需手动改 YAML。插件管理器的标题、描述、图标与详情页（README 回退）均已提供。
+- **Client 设置面板**：在 **Plugins → 个人知识库**（bundle 详情页）内直接编辑全部配置——知识库列表/中文名称/路由前缀、召回与蒸馏；归档沉淀区用“模型来源”单选（跟随对话 / 固定模型）选择抽取模型，固定模型从与对话模型选择器同源的模型目录下拉中挑选，不再手填 provider/model 文本；推理等级也改为模型目录驱动的下拉（自动 / 目录声明的等级），不再手填文本。保存经 Host 的 `configEditor` 校验并写入当前 profile。无需手动改 YAML。插件管理器的标题、描述、图标与详情页（README 回退）均已提供。
 
 ## 安装
 
@@ -74,7 +74,7 @@ distill:
   model: ""                          # 与 provider 必须同时填写或同时留空；旧配置缺少 modelMode 时按两者推断
   maxTokens: 4096
   temperature: 0.2
-  reasoningEffort: ""                # 留空时自动选模型声明的最低推理等级
+  reasoningEffort: ""                # 留空=自动选模型声明的最低等级；设置页从模型目录声明的等级中选择（最长 64 字符）
   timeoutMs: 90000
   concurrency: 1                     # 同时处理的归档蒸馏数（1–4）
   minConfidence: 0.65                # 低于此值的候选进入待审池
@@ -87,7 +87,7 @@ distill:
 
 可选顶层配置 `workspaceRoutesPath`（默认 `~/.dsh/kb/workspace-vaults.json`）指定工作区 → 知识库映射文件的位置；常规使用无需设置，Client 设置面板也不暴露该高级字段。
 
-配置由 Schemastery 在加载时校验；跨字段约束（唯一名称、路径去重、默认库数量等）在 `resolveConfig()` 中检查。`distill.modelMode` 的枚举与路由约束同样在 `resolveConfig()` 中检查：`fixed` 模式必须同时提供 `provider` 与 `model`；`follow` 模式下两者可同时为空，也可保留已记住的固定选择（不参与路由）；只填其中一个始终报错。旧配置缺少 `modelMode` 时，若 `provider`/`model` 都已填写按 `fixed` 兼容（保持 0.1.x 的固定模型行为），否则按 `follow`。修改插件配置后由 DSH Loader 重新加载插件（配置字段不是 volatile；修改会重建插件实例并重新打开存储）。
+配置由 Schemastery 在加载时校验；跨字段约束（唯一名称、路径去重、默认库数量等）在 `resolveConfig()` 中检查。`distill.modelMode` 的枚举与路由约束同样在 `resolveConfig()` 中检查：`fixed` 模式必须同时提供 `provider` 与 `model`；`follow` 模式下两者可同时为空，也可保留已记住的固定选择（不参与路由）；只填其中一个始终报错。旧配置缺少 `modelMode` 时，若 `provider`/`model` 都已填写按 `fixed` 兼容（保持 0.1.x 的固定模型行为），否则按 `follow`。`distill.reasoningEffort` 是长度不超过 64 字符的字符串：留空表示由 Host 自动选择模型声明的最低推理等级，非空值原样传给 `llm.stream`；设置页会从模型目录声明的等级中选择，并对其做 trim。修改插件配置后由 DSH Loader 重新加载插件（配置字段不是 volatile；修改会重建插件实例并重新打开存储）。
 
 > **从 0.1.x 升级**：每日检查已移除，`daily` 配置段与 `kb_daily_report` 工具不再存在。旧 profile 中残留的 `daily` 字段会被加载器忽略（不会阻止插件启动），并在 Client 设置页下一次保存时自动从配置中删除；`~/.dsh/kb/daily/` 下的历史报告不会被自动删除，可按需手动清理。旧 `kb.sqlite` 在首次打开时会自动把 schema 从 v1 迁移到 v2（删除已无用的 `last_daily_at` 列）。
 
@@ -95,13 +95,15 @@ distill:
 
 打开 DSH 侧栏 **Plugins**（插件），在 **Installed plugins** 中进入 **Personal knowledge base / 个人知识库**，设置区就显示在插件描述与组件行之间。它也会随插件更新自动出现在该 bundle 页面（`plugins.bundle.config` slot，key 为 `dsh-personal-kb`）。
 
-面板分为三块：**知识库（vaults）**（添加/移除库、名称、数据目录、工作区匹配前缀、默认库）、**按需召回**、**归档沉淀**。知识库名称支持中文、字母、数字、`.`、`_`、`-`（最多 64 个字符）。所有字段都在同一草稿中编辑；有未保存更改时会出现提示，可“放弃更改”“重新读取”或“保存设置”。客户端先检查数字范围、知识库名称/路径冲突、默认库数量、固定模式是否已选模型与 provider/model 成对规则；保存时 Host 再用与插件启动相同的 `resolveConfig()` 做跨字段校验，通过 `configEditor.edit()` 写入并重载插件，失败会返回明确错误。
+面板分为三块：**知识库（vaults）**（添加/移除库、名称、数据目录、工作区匹配前缀、默认库）、**按需召回**、**归档沉淀**。知识库名称支持中文、字母、数字、`.`、`_`、`-`（最多 64 个字符）。所有字段都在同一草稿中编辑；有未保存更改时会出现提示，可“放弃更改”“重新读取”或“保存设置”。客户端先检查数字范围、知识库名称/路径冲突、默认库数量、固定模式是否已选模型、provider/model 成对规则与推理等级长度（≤64）；保存时 Host 再用与插件启动相同的 `resolveConfig()` 做跨字段校验，通过 `configEditor.edit()` 写入并重载插件，失败会返回明确错误。
 
 **归档沉淀的模型来源**：`distill.mode` 之后是“模型来源”单选——**跟随对话**（使用归档会话最后请求的模型；无请求记录时用 DSH 默认模型）或**固定模型**（始终使用所选模型，与归档会话无关）。选择固定模型时显示模型下拉，它来自与对话模型选择器同源的模型目录（Host 优先调用 `modelController.catalog()`；该服务不可用、形状不符或失败时回退到 `llm.listProviders` / `listModels` / `resolveModelInfo`），按服务商分组并显示模型名称，`deepseek-account` 排在最前且在中英文界面分别显示为“DeepSeek 账号 / DeepSeek Account”。切换模型来源不会丢失已保存的固定路由：跟随对话时仍把 `provider`/`model` 作为“记住的固定选择”保留在配置里但不生效；切到固定模型时若已有路由就继续使用，否则自动选中目录默认模型（不在目录中时取第一个模型）。若已保存的固定模型不在当前目录中（例如服务商被移除或目录暂不可用），下拉会在“已保存的选择”分组中保留并标注“不可用”；固定模式未选模型、或 provider/model 只填一个时会阻止保存并给出提示。模型目录加载中、为空、部分服务商失败都会显示提示；加载失败时提供“重试”按钮，也可随时“刷新模型列表”。模型目录的加载独立于配置读写，失败不会阻塞读取或保存现有配置。隐私提示随模型来源动态显示：跟随对话说明会话文本会发送给归档会话最后请求的模型（无请求记录时为 DSH 默认模型），固定模型说明会发送给所选固定模型服务商；`distill.mode: rule` 时不显示隐私提示。
 
+**归档沉淀的推理等级**：`distill.reasoningEffort` 不再使用文本框，而是与对话模型选择器一致的推理等级下拉（`data-pkb-field="distill.reasoningEffort"` / `data-pkb-effort-select`），跟随对话与固定模型两种来源下都显示。首项为**自动（模型最低等级）**（value 为空，保持“留空由 Host 选模型声明的最低等级”的语义）。其余选项来自 `models` 返回的模型目录中 `reasoning.efforts` 元数据：固定模型且所选模型在目录中时，只列出该模型声明的等级（按目录顺序，显示 `name`）；跟随对话、所选模型不在目录、或模型目录仍在加载/加载失败时，汇总目录中所有模型声明的等级（按 `off`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` 排序，未知 id 按首次出现顺序追加，按 id 去重）；目录中没有任何推理等级元数据时只提供“自动”。若已保存的非空等级不在当前选项中，下拉会保留该值并标注“不可用”，不会静默改写；用户可改回“自动”或选择其他等级，保存其他字段时该值保持不变。用户主动更换固定模型（含切到固定模式时自动选中默认模型）时，若新模型在目录中但不支持当前等级（或未声明任何等级），会把 `reasoningEffort` 清空为 `""`，支持则保留；目录晚加载、刷新或“重新读取”本身不会改写已保存的等级。旧配置中超长（>64 字符）的等级会保留在表单中并提示“推理等级最多 64 个字符”，在改选为有效选项或“自动”前无法保存。Host 侧行为不变：空值由 Host 通过 `llm.resolveModelInfo` 选择模型声明的最低等级，显式值原样传入 `llm.stream`，配置 schema 仍限制最长 64 字符。
+
 保存后插件会重新加载：正在运行的蒸馏任务被安全中止并回写 `queued`，已排队/可在下次加载续跑的任务会在新实例中继续；页面通过回读新实例确认保存结果，如果保存响应因重载中断，会自动轮询确认。编辑的是普通（非 volatile）插件配置，因此不会热更新当前实例，也不存在“已保存但只在部分服务生效”的状态。
 
-面板通过仅 owner 可调用的 Connection RPC 通道 `/personal-kb`（`read` / `save` / `models`）与 Host 通信；`models` 返回与对话模型选择器同源的模型目录 `{ groups, failures, default }`（Host 既没有 `modelController` 也没有可用的 `llm` 列表能力时返回 `personal-kb/models-unavailable`），只用于填充模型下拉，不参与配置读写；`read` 返回的配置包含规范化后的 `distill.modelMode`。通道不读取/改写 `cordis.patch.yml` 文本，也不访问令牌或凭据。配置中的路径仍保留 `~` 写法（写回时会把位于用户主目录下的绝对路径折算回 `~/...`）；`distill.provider` 与 `distill.model` 必须同时填写或同时留空（`fixed` 模式还必须两者都非空；`follow` 模式允许保留已记住的固定选择），否则保存会被拒绝。
+面板通过仅 owner 可调用的 Connection RPC 通道 `/personal-kb`（`read` / `save` / `models`）与 Host 通信；`models` 返回与对话模型选择器同源的模型目录 `{ groups, failures, default }`（Host 既没有 `modelController` 也没有可用的 `llm` 列表能力时返回 `personal-kb/models-unavailable`），其中每个模型可带 `reasoning.efforts` 元数据，用于填充固定模型下拉与推理等级下拉，不参与配置读写；`read` 返回的配置包含规范化后的 `distill.modelMode` 与 `distill.reasoningEffort`。通道不读取/改写 `cordis.patch.yml` 文本，也不访问令牌或凭据。配置中的路径仍保留 `~` 写法（写回时会把位于用户主目录下的绝对路径折算回 `~/...`）；`distill.provider` 与 `distill.model` 必须同时填写或同时留空（`fixed` 模式还必须两者都非空；`follow` 模式允许保留已记住的固定选择），否则保存会被拒绝。
 
 ### 工作区知识库选择
 
@@ -192,7 +194,7 @@ DSH `0.4.0-rc.1` 的实际顺序是：
 - `follow`（默认；旧配置中 provider/model 都为空时也按此处理）：反向扫描该会话快照，使用最后一条带完整 provider/model 的 `request/header`；会话没有任何请求记录时回退到 DSH 默认模型（`ctx.get('agentDefaultModel').currentSelection()`）。`distill.provider`/`distill.model` 可以保留为记住的固定选择，但在 follow 模式下不参与路由。
 - `fixed`：只使用 `distill.provider` + `distill.model`，与归档会话最后使用的模型无关；两者都必须填写，否则插件加载或保存校验会报错。在 Client 设置页中通过模型目录下拉选择。
 
-推理等级行为不变：`distill.reasoningEffort` 为空时自动选择模型声明的最低等级。旧配置缺少 `modelMode` 且 `provider`/`model` 都已填写时按 `fixed` 兼容（否则按 `follow`；只填其一会被成对校验拒绝）。`auto` 模式下，LLM 失败或仍无可用路由（含 follow 下既无请求记录也无 DSH 默认模型）时回退规则抽取；`llm` 模式失败（包括无路由）则触发上面的恢复逻辑。
+推理等级方面，Host 行为不变：`distill.reasoningEffort` 为空时自动选择模型声明的最低等级，显式值原样传给 `llm.stream`；Client 设置页改为从模型目录声明的等级中选择（见上文“归档沉淀的推理等级”），旧配置中不在当前选项里的等级会保留并标注“不可用”。旧配置缺少 `modelMode` 且 `provider`/`model` 都已填写时按 `fixed` 兼容（否则按 `follow`；只填其一会被成对校验拒绝）。`auto` 模式下，LLM 失败或仍无可用路由（含 follow 下既无请求记录也无 DSH 默认模型）时回退规则抽取；`llm` 模式失败（包括无路由）则触发上面的恢复逻辑。
 
 ## 隐私与安全
 
@@ -226,10 +228,10 @@ pnpm run check        # typecheck + 全量测试
 - 召回：预算与转义、pre-step 缓存到同步 context 的当轮注入、`schedule` 等自动输入更新、空 turn 清理、缓存清理；
 - 中文/Unicode 知识库名称：配置 schema 与 `resolveConfig()` 校验、路由与工作区映射、SQLite/FTS5 读写、Client 设置页与工作区页面显示/保存；已有库改名后的数据库接管与工作区选择跟随；
 - 集成：归档补偿、失败恢复、冷会话 pending 文件跨卸载续跑、卸载重启续跑、进行中/排队中重新归档、Host `apply` 的工具/提示/事件注册与真实工具 `execute`；`apply` 在 fixed 模式使用固定模型、follow 模式使用归档会话最后请求的模型，并在会话无请求记录时回退 DSH 默认模型。
-- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；“模型来源”单选与固定模型下拉（按服务商分组、显示模型名称、`deepseek-account` 置顶并本地化）、旧配置 `modelMode` 推断、跟随对话时保留“记住的固定路由”、已保存但不在目录中的模型标注不可用、目录加载失败/重试不阻塞配置保存、目录加载中/空/部分服务商失败提示、随模型来源切换的隐私提示、固定模式缺模型校验与中英文文案键一致；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验（含 `modelMode`/`fixed` 路由规则）、`configEditor` 写入与规范化配置返回、`models` 端点的正常/不可用/失败与 `installSettingsRpc` 接线；主按钮使用宿主蓝色 info accent、对比度混合与禁用态可读性的 CSS 回归。
+- 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；“模型来源”单选与固定模型下拉（按服务商分组、显示模型名称、`deepseek-account` 置顶并本地化）、旧配置 `modelMode` 推断、跟随对话时保留“记住的固定路由”、已保存但不在目录中的模型标注不可用、目录加载失败/重试不阻塞配置保存、目录加载中/空/部分服务商失败提示、随模型来源切换的隐私提示、固定模式缺模型校验；推理等级下拉（“自动”项、固定模型自身等级与目录顺序、follow/缺失模型/目录不可用时汇总目录等级与排序、无元数据仅自动）、已保存不支持/未知旧值保留并标注“不可用”且不被刷新/重读/保存其他字段改写、用户更换模型或切到固定模式自动选默认模型时的等级清理与保留、旧超长值校验阻止保存、中英文文案键一致；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验（含 `modelMode`/`fixed` 路由规则）、`configEditor` 写入与规范化配置返回、`models` 端点的正常/不可用/失败与 `installSettingsRpc` 接线；主按钮使用宿主蓝色 info accent、对比度混合与禁用态可读性的 CSS 回归。
 - 工作区知识库：映射文件原子持久化/清除/损坏容错、成员归属（ `sessionIds` 优先、header 回退）、适配器校验、路由覆盖优先于路径/默认库、无 cwd 映射、活动会话重路由与 `invalidateWorkspace`、悬空库回退；Settings 页面加载/保存/清除/空/错/重试、工作区右键菜单子菜单与 toast；`apply` 集成（工具与召回按工作区选择落到对应库）。
 
-最近一次本地全量：**113/113 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。0.2.1 补充了已有知识库改名（含中文名）时的数据接管与工作区选择跟随，并由存储、工作区映射和 `apply` 集成测试覆盖。0.2.0 的“归档沉淀模型来源”更新中，模型来源、模型目录与设置页选择器由自动化测试覆盖：路由与 `apply` 集成使用 fake `llm`/`agentDefaultModel`，模型目录测试使用 fake `modelController`/`llm`，设置页使用 React test renderer 针对实际 `dist/client.js` 验证。本机 DSH `0.4.0-rc.1` Desktop Host 下已重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active；未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。0.2.0 前期在 DSH `0.4.0-rc.1` Desktop Host 下验证了：含旧 `daily` 配置的 profile 可正常加载；重载后实时配置 schema 已无 `daily`、接受中文/Unicode 知识库名称，工具列表只保留 `kb_search`/`kb_add`；本机 profile 中残留的 `daily` 配置段已清理。Client 设置页对中文名称的显示、校验与保存由基于实际 `dist/client.js` 的自动化测试覆盖（未在本机真实窗口做鼠标点击验证）。此前版本验证过插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401）。设置面板的“保存设置”按钮已在本机 DSH Desktop + 护眼暖纸主题浅色下实际核对：禁用态为浅蓝底深色字、启用态为蓝底白字，均清晰可读。真实 provider 的 LLM 抽取、真实归档/取消归档流程未逐一验证。
+最近一次本地全量：**120/120 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。0.2.2 的“推理等级改为模型目录可选下拉”为 Client-only 变更（仅 `client/index.tsx`、`test/client.test.mjs`、`dist/client.js`；Host `src/` 未改），新增 7 项 Client 测试覆盖：固定模型自身等级与目录声明顺序、follow 汇总目录等级与未知 id、自动项与保存空值、已保存不支持/未知旧值保留并标注“不可用”（刷新/重读/保存其他字段均不改写）、用户更换固定模型或切到固定模式自动选默认模型时的等级清理与保留、目录无 `reasoning` 元数据/目录失败时仅自动且已保存值保留、旧超长值校验阻止保存、中英文文案键一致（fake 模型目录 + React test renderer，针对实际 `dist/client.js`）。本机 DSH `0.4.0-rc.1` Desktop Host 下已通过 `plugin_manager` 重载 `include:personal-kb`（enabled false→true，application applied），并用 `cordis_inspect` 核对 Host Config 条目仍为 schema/加载、`Slots.listSubTree` 中 `plugins.bundle.config` 槽位的 `dsh-personal-kb` occupant `active=true`；本轮 Host `src/` 未改，实时 schema 无新字段。未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。0.2.1 补充了已有知识库改名（含中文名）时的数据接管与工作区选择跟随，并由存储、工作区映射和 `apply` 集成测试覆盖。0.2.0 的“归档沉淀模型来源”更新中，模型来源、模型目录与设置页选择器由自动化测试覆盖：路由与 `apply` 集成使用 fake `llm`/`agentDefaultModel`，模型目录测试使用 fake `modelController`/`llm`，设置页使用 React test renderer 针对实际 `dist/client.js` 验证。本机 DSH `0.4.0-rc.1` Desktop Host 下已重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active；未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。0.2.0 前期在 DSH `0.4.0-rc.1` Desktop Host 下验证了：含旧 `daily` 配置的 profile 可正常加载；重载后实时配置 schema 已无 `daily`、接受中文/Unicode 知识库名称，工具列表只保留 `kb_search`/`kb_add`；本机 profile 中残留的 `daily` 配置段已清理。Client 设置页对中文名称的显示、校验与保存由基于实际 `dist/client.js` 的自动化测试覆盖（未在本机真实窗口做鼠标点击验证）。此前版本验证过插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401）。设置面板的“保存设置”按钮已在本机 DSH Desktop + 护眼暖纸主题浅色下实际核对：禁用态为浅蓝底深色字、启用态为蓝底白字，均清晰可读。真实 provider 的 LLM 抽取、真实归档/取消归档流程未逐一验证。
 
 ## 已知限制
 
@@ -238,6 +240,8 @@ pnpm run check        # typecheck + 全量测试
 - 只做关键词/FTS5 召回，不做向量嵌入；中文用 bigram 近似，不能理解完全不同的同义词。
 - 归档沉淀的 `follow` 依赖会话日志中至少有一条带完整 provider/model 的 `request/header`；若归档会话完全没有模型请求记录（或所有请求都缺少完整路由），则回退到 DSH 默认模型。如果 DSH 也没有提供默认选择（`agentDefaultModel` 服务缺失或未选择），`auto` 模式会回退规则抽取，`llm` 模式会进入失败恢复；`follow` 模式下配置里保留的 `provider`/`model` 不会被使用。需要完全不依赖会话与默认模型时请选择固定模型。
 - 模型目录来自 Host 的 `modelController.catalog()`，不可用或形状不符时回退 `llm` 的服务商/模型列表；两者都不可用时 `models` RPC 返回 `personal-kb/models-unavailable`，设置页显示加载失败并可重试，此时仍可读取/保存配置，只是无法通过下拉新建固定模型选择。已保存但不在目录中的固定模型会显示为“不可用”并保留原值（不会自动改写配置）。目录为空或部分服务商加载失败时会有提示；目录内容取决于当前 profile 已配置的服务商与 DSH 的模型目录。
+- 推理等级下拉的选项来自模型目录声明：`follow` 模式汇总目录中所有模型的等级，并不保证归档会话实际使用的模型支持所选等级；若实际模型不支持，蒸馏可能失败，并按 `auto`（回退规则抽取）或 `llm`（触发失败恢复）策略处理。需要精确控制推理等级时建议使用固定模型。模型未声明 `reasoning` 元数据时下拉只能选“自动”（Host 会省略 `reasoningEffort`，由适配器决定默认行为）。
+- 固定模型不在目录中（或目录加载失败）时，推理等级选项展示的是目录中所有模型等级的并集，并不代表该模型真实支持；已保存但不在选项中的等级会保留并标注“不可用”，不会自动改写，实际是否被模型接受由适配器决定。旧配置中超长（>64 字符）的推理等级不会自动截断，会保留在表单中并阻止保存，需改选为有效选项或“自动”。
 - 待审池暂无独立的 approve/reject/delete 工具；`kb_add` 以高置信度写入相似内容可以合并并触发晋升，其余审核需审阅 `kb_search(include_pending)` 结果或日后扩展工具。
 - `session/disposed` 在 `0.4.0-rc.1` 不是归档事件；归档由 `workspace/session-archived` 触发，并采用上文说明的补偿式隐藏。没有“阻止用户删除会话”的官方 API，因此未实现删除拦截。
 - LLM 抽取质量取决于模型与 `maxTokens`；`auto` 模式在模型不可用/失败时会回退为规则抽取（质量较低，适合兜底）。

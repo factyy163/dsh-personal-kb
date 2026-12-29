@@ -2,6 +2,21 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。更完整的模块设计、API 核对与状态机说明见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
+## 0.2.2 — 2026-12-29
+
+### 改进
+
+- **推理等级改为模型目录可选下拉（Client-only）**：设置页归档沉淀区不再显示 `reasoningEffort` 文本框，改为与对话模型选择器一致的推理等级下拉（`data-pkb-field="distill.reasoningEffort"` / `data-pkb-effort-select`），跟随对话与固定模型两种来源下都显示。首项为“自动（模型最低等级）”（value 为空，保持 Host“留空选模型声明最低等级”的语义）；其余选项来自 `models` 目录已有的 `reasoning.efforts` 元数据：固定模式且所选模型在目录中时只列该模型声明的等级（按目录顺序、显示 `name`）；跟随对话、所选模型不在目录、或目录仍在加载/加载失败时，汇总目录中所有模型声明的等级（按 `off`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max` 排序，未知 id 按首次出现顺序追加并去重）；目录没有任何推理等级元数据时只提供“自动”。
+- 已保存但不在当前选项中的非空等级会保留选中并标注“不可用”，不静默改写；用户可改回“自动”或选择其他等级，保存其他字段时该值保持不变。用户主动更换固定模型（含切到固定模式时自动选中默认模型）时，若新模型在目录中但不支持当前等级（或未声明任何等级），会把 `reasoningEffort` 清空为 `""`，支持则保留；目录晚加载、刷新或“重新读取”本身不会改写已保存配置。Client 会 trim 已保存值，旧值超过 64 字符时提示“推理等级最多 64 个字符”并阻止保存。
+- **Host 行为不变**：`reasoningEffort` 为空时仍由 Host 通过 `llm.resolveModelInfo` 选择模型声明的最低等级；显式值原样传给 `llm.stream`；配置 schema 仍限制最长 64 字符。`models` RPC 自 0.2.0 起已返回 `reasoning.efforts` 元数据，本次仅由 Client 使用，未改动 `src/`。
+- 新增 7 项 Client 推理等级测试（fake 模型目录 + React test renderer），`test/client.test.mjs` 由 23 项增至 30 项。
+
+### 验证
+
+- Host + Client 类型检查通过；**120/120** 项自动化测试通过（`pnpm run check`）；`pnpm run build` 重建 `dist/`（`dist/client.js` 已包含推理等级下拉）。
+- 自动化测试覆盖：固定模型自身等级与目录顺序、follow 汇总目录等级与未知 id、自动项与保存空值、已保存不支持/未知旧值保留并标注不可用（刷新/重读/保存其他字段均不改写）、用户更换固定模型或切到固定模式自动选默认模型时的等级清理与保留、目录无 `reasoning` 元数据或目录失败时仅“自动”且已保存值保留、旧超长值校验阻止保存、中英文文案键一致；测试使用 fake `models` 目录与 React test renderer，针对实际 `dist/client.js`。
+- 在本机 DSH `0.4.0-rc.1` Desktop Host 下通过 `plugin_manager` 重新加载 `include:personal-kb`（enabled false→true，application applied），并用 `cordis_inspect` 核对 Host Config 条目仍为 schema/加载、`Slots.listSubTree` 中 `plugins.bundle.config` 槽位的 `dsh-personal-kb` occupant `active=true`；本轮 Host `src/` 未改，实时 schema 无新字段。未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。
+
 ## 0.2.1 — 2026-12-29
 
 ### 修复
