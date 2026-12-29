@@ -163,7 +163,7 @@ function createLifecycleHarness(options = {}) {
   }
   const primaryVault = config.vaults[0]
   const store = primaryVault === undefined ? undefined : stores.get(primaryVault.id)
-  const router = new KbRouter(config.vaults)
+  const router = new KbRouter(config.vaults, options.routerOptions ?? {})
   const distiller = new KbDistiller({ config: config.distill, getLlm: () => undefined, logger })
 
   const handlers = new Map()
@@ -1196,4 +1196,39 @@ test('dispose waits for the running task, aborts it back to queued, drops pendin
   assert.ok(h.readState.calls.includes(pendingId))
   assert.equal(h.store.listRecentDistillRuns(10).filter(run => run.state === 'success').length, 2)
   assert.equal(h.store.listRecentDistillRuns(10).filter(run => run.state === 'aborted').length, 1)
+})
+
+test('a queued job closes without distilling when its workspace has no knowledge base', async (t) => {
+  const sessionId = 'lifecycle-workspace-no-kb'
+  const h = createLifecycleHarness({
+    routerOptions: {
+      workspaceOf: id => (id === sessionId ? 'ws-none' : undefined),
+      getWorkspaceVault: () => undefined,
+    },
+  })
+  t.after(() => h.close())
+
+  h.registry.archive(sessionId)
+  h.registry.headers.push(makeHeader(sessionId, h.paths.workspaceDir))
+  h.store.setSessionState(sessionId, 'queued', {
+    error: null,
+    runId: null,
+    startedAt: null,
+    finishedAt: null,
+  })
+
+  await h.lifecycle.resumePending()
+  const state = await h.waitFor(() => {
+    const current = h.store.getSessionState(sessionId)
+    return current !== undefined && current.state === 'unarchived' && current.finishedAt !== null ? current : undefined
+  }, 'the queued job to close without distilling')
+
+  assert.equal(state.runId, null)
+  assert.deepEqual(h.readState.calls, [], 'the stale preferred vault must not trigger a log read or LLM fallback')
+  assert.equal(h.store.listEntries({ status: 'all' }).length, 0)
+  assert.equal(h.store.listRecentDistillRuns(10).length, 0)
+  assert.equal(h.registry.archivedSet.has(sessionId), true)
+  assert.deepEqual(h.registry.unarchiveCalls, [])
+  assert.equal(readPendingRoutingIds(h), null)
+  assert.ok(h.logs.some(log => log.level === 'debug' && log.message.includes('workspace with no knowledge base')))
 })

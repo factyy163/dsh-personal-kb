@@ -76,13 +76,14 @@ export function workspaceExists(registry: WorkspaceRegistryLike | undefined, wor
 }
 
 /**
- * Durable workspace -> vault overrides.
+ * Durable workspace -> vault selections.
  *
  * The mapping is intentionally independent from the per-vault SQLite databases:
  * a workspace may be switched before any vault has been resolved for its
  * sessions, and a workspace's selection survives vault reconfiguration as long
- * as the selected vault id still exists. Invalid/dangling selections are hidden
- * from `get`/`list` so routing falls back to the configured path-prefix rules.
+ * as the selected vault id still exists. A workspace without a stored selection
+ * (including a dangling selection) has no knowledge base: workspace-bound
+ * sessions do not fall back to path-prefix/default routing.
  */
 export class WorkspaceVaultStore {
   private readonly filePath: string
@@ -169,7 +170,7 @@ export class WorkspaceVaultStore {
     }
   }
 
-  /** Selected vault for a workspace, or undefined when unset or no longer configured. */
+  /** Selected vault for a workspace; undefined means no knowledge base. */
   get(workspaceId: string): string | undefined {
     const vaultId = this.assignments.get(workspaceId)
     return vaultId !== undefined && this.vaultIds.has(vaultId) ? vaultId : undefined
@@ -184,7 +185,7 @@ export class WorkspaceVaultStore {
     return result
   }
 
-  /** Set or clear one workspace override. Persists atomically and rolls back memory on failure. */
+  /** Set or clear one workspace selection. Persists atomically and rolls back memory on failure. */
   set(workspaceId: string, vaultId: string | null): Record<string, string> {
     if (typeof workspaceId !== 'string' || workspaceId.trim() === '') throw new Error('Workspace ID must be a non-empty string')
     const id = workspaceId.trim()

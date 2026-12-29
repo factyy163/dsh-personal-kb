@@ -1,7 +1,7 @@
 {
   "name": "dsh-personal-kb",
-  "version": "0.3.0",
-  "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing with Unicode/Chinese names, SQLite FTS5 recall, archive-triggered distillation, auto-generated summary.md, a vault viewer/editor with Markdown/JSON export, kb_* tools, and a Client settings page.",
+  "version": "0.4.0",
+  "description": "Self-built personal knowledge base for DeepSeek Harness: per-workspace vault selection (new workspaces default to no knowledge base) with Unicode/Chinese names, SQLite FTS5 recall, archive-triggered distillation, auto-generated summary.md, a vault viewer/editor with Markdown/JSON export, kb_* tools, and a Client settings page.",
   "keywords": [
     "deepseek",
     "deepseek-harness",

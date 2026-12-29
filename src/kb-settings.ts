@@ -55,7 +55,7 @@ export interface SettingsRpcDeps {
   getConfig: () => ResolvedConfig
   /** Live model catalog shared with the conversation model picker. */
   getModelCatalog?: () => Promise<ModelCatalogView | undefined>
-  /** Durable per-workspace vault overrides for the workspace routing endpoints. */
+  /** Durable per-workspace vault selections for the workspace routing endpoints. */
   workspaceVaults?: WorkspaceVaultRpcAdapter
   /** Vault summaries, entry corrections and exports for the viewer endpoints. */
   vaultInspector?: VaultInspectorAdapter

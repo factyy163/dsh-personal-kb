@@ -142,7 +142,7 @@ test('workspace routing adapter validates workspaces/vaults and reports changes'
   assert.deepEqual(changed, ['ws-b', 'ws-b'])
 })
 
-test('KbRouter workspace overrides win over path rules, work without cwd, and re-route active sessions', (t) => {
+test('KbRouter workspace selections win over path rules; an unselected workspace has no knowledge base', (t) => {
   const root = tempDir(t)
   const workDir = path.join(root, 'work', 'project')
   const otherDir = path.join(root, 'other')
@@ -150,7 +150,7 @@ test('KbRouter workspace overrides win over path rules, work without cwd, and re
     { id: 'work', path: path.join(root, 'vault-work'), match: [path.join(root, 'work')], default: false },
     { id: 'general', path: path.join(root, 'vault-general'), match: [], default: true },
   ]
-  const sessionWorkspace = new Map([['s1', 'ws1'], ['s2', 'ws1'], ['s3', 'ws2']])
+  const sessionWorkspace = new Map([['s1', 'ws1'], ['s2', 'ws1'], ['s3', 'ws2'], ['s4', 'ws2']])
   let mapping = { ws1: 'work' }
   const router = new KbRouter(vaults, {
     workspaceOf: sessionId => sessionWorkspace.get(sessionId),
@@ -158,17 +158,29 @@ test('KbRouter workspace overrides win over path rules, work without cwd, and re
   })
   assert.equal(router.resolveForSession('s1', otherDir)?.id, 'work', 'workspace mapping overrides the default/path route')
   assert.equal(router.resolveForSession('s2')?.id, 'work', 'a workspace mapping applies even without cwd')
+  assert.equal(router.hasWorkspace('s1'), true)
+  assert.equal(router.hasWorkspace('not-in-a-workspace'), false)
 
   mapping = { ws1: 'general' }
   assert.equal(router.resolveForSession('s1', workDir)?.id, 'general', 'changed mapping overrides an existing pin')
 
+  mapping = { ws1: 'work' }
+  assert.equal(router.resolveForSession('s1', workDir)?.id, 'work')
+  mapping = {}
+  assert.equal(router.resolveForSession('s1', workDir), null, 'a workspace with no selection never falls back to path/default routing')
+  assert.equal(router.routeOf('s1'), undefined, 'clearing the selection drops a stale pin even before invalidation')
+  assert.equal(router.resolveForSession('s2'), null, 'a workspace without a selection resolves to null without cwd')
+
+  mapping = { ws1: 'general' }
+  assert.equal(router.resolveForSession('s1', workDir)?.id, 'general')
   mapping = {}
   router.invalidateWorkspace('ws1')
-  assert.equal(router.resolveForSession('s1', workDir)?.id, 'work', 'clearing a mapping restores path-prefix routing')
-  assert.equal(router.resolveForSession('s2'), null, 'a cleared mapping with no cwd and no pin resolves to null')
+  assert.equal(router.resolveForSession('s1', workDir), null, 'invalidating a workspace whose selection was removed still yields no vault')
+  assert.equal(router.resolveForSession('s2'), null)
 
   mapping = { ws2: 'deleted-vault' }
-  assert.equal(router.resolveForSession('s3', otherDir)?.id, 'general', 'dangling vault ids fall back to normal routing')
+  assert.equal(router.resolveForSession('s3', otherDir), null, 'a dangling vault selection means no knowledge base for the workspace')
+  assert.equal(router.resolveForSession('s4', workDir), null, 'a dangling selection does not fall back to a matching prefix')
 
   mapping = { ws2: 'work' }
   assert.equal(router.resolveForSession('s3')?.id, 'work')
@@ -176,7 +188,11 @@ test('KbRouter workspace overrides win over path rules, work without cwd, and re
   assert.equal(router.routeOf('s3'), undefined)
   assert.equal(router.resolveForSession('s3', otherDir)?.id, 'work')
 
-  // A router without workspace callbacks preserves the original path-only behavior.
+  // Sessions outside every workspace preserve the original path-only behavior.
+  assert.equal(router.resolveForSession('ungrouped', workDir)?.id, 'work')
+  assert.equal(router.resolveForSession('ungrouped-other', otherDir)?.id, 'general')
+
+  // A router without workspace callbacks is entirely path/default driven.
   const plain = new KbRouter(vaults)
   assert.equal(plain.resolveForSession('s4', otherDir)?.id, 'general')
   assert.equal(plain.resolveForSession('s4', workDir)?.id, 'general', 'an existing pin still wins over a later cwd')

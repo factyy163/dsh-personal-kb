@@ -41,10 +41,12 @@ interface PrefixRule {
  *
  * The longest matching prefix wins, and a prefix only matches on a path boundary:
  * `/work/alpha` matches `/work/alpha` and `/work/alpha/sub`, never `/work/alphabet`.
- * A per-workspace vault override (from `workspaceRoutesPath`) wins over prefix
- * rules and the default vault. Otherwise a route is pinned to the session on
- * first use and reused for every later recall, tool call and archive
- * distillation in that session.
+ * A workspace-bound Session uses only its workspace selection (from
+ * `workspaceRoutesPath`): a missing or dangling selection means the workspace
+ * has no knowledge base, and it never falls back to prefix rules or the default
+ * vault. Sessions that do not belong to any workspace still route by prefix or
+ * the default vault. A route is pinned to the session on first use and reused
+ * for every later recall, tool call and archive distillation in that session.
  */
 export class KbRouter {
   private readonly vaults: readonly VaultConfig[]
@@ -61,7 +63,7 @@ export class KbRouter {
     now?: () => number
     /** Durable workspace membership for a Session, when the Host can supply it. */
     workspaceOf?: (sessionId: string) => string | undefined
-    /** Selected vault id for a workspace; undefined means automatic. */
+    /** Selected vault id for a workspace; undefined means "no knowledge base". */
     getWorkspaceVault?: (workspaceId: string) => string | undefined
   } = {}) {
     this.vaults = vaults.map(vault => ({
@@ -96,22 +98,25 @@ export class KbRouter {
   }
 
   /**
-   * Resolve a Session through its workspace override first, then an existing pin,
-   * then the cwd prefix/default route. A workspace selection wins over prefix rules,
-   * applies even when the Session has no cwd, and updates active Sessions on their
-   * next resolution. A missing cwd can still use the mapped/pinned route.
+   * Resolve a Session. Workspace-bound Sessions use only their workspace
+   * selection (and can resolve without a cwd); an unselected or dangling
+   * workspace has no vault and never falls back to prefix/default routing.
+   * Sessions outside any workspace use an existing pin, then the cwd
+   * prefix/default route.
    */
   resolveForSession(sessionId: string, workspacePath?: string | null): VaultConfig | null {
     const workspaceId = this.workspaceOf?.(sessionId)
     if (workspaceId !== undefined) {
       const mappedVaultId = this.getWorkspaceVault?.(workspaceId)
-      if (mappedVaultId !== undefined) {
-        const mappedVault = this.byId.get(mappedVaultId)
-        if (mappedVault !== undefined) {
-          this.pinSession(sessionId, mappedVault, workspaceId, workspacePath)
-          return mappedVault
-        }
+      const mappedVault = mappedVaultId === undefined ? undefined : this.byId.get(mappedVaultId)
+      if (mappedVault === undefined) {
+        // "No knowledge base" is a deliberate workspace state. Drop any pin
+        // left from an earlier selection so the whole workspace stays unbound.
+        this.forgetSession(sessionId)
+        return null
       }
+      this.pinSession(sessionId, mappedVault, workspaceId, workspacePath)
+      return mappedVault
     }
     const pinned = this.sessionRoutes.get(sessionId)
     if (pinned !== undefined) {
@@ -149,6 +154,11 @@ export class KbRouter {
     return this.sessionRoutes.get(sessionId)
   }
 
+  /** Whether the Session belongs to a workspace, whose selection owns its route. */
+  hasWorkspace(sessionId: string): boolean {
+    return this.workspaceOf?.(sessionId) !== undefined
+  }
+
   forgetSession(sessionId: string): void {
     this.sessionRoutes.delete(sessionId)
     this.routeWorkspaces.delete(sessionId)
@@ -156,7 +166,7 @@ export class KbRouter {
 
   /**
    * Drop pins belonging to a workspace after its vault selection changes, so
-   * existing Sessions resolve again from the new mapping (or auto rules).
+   * existing Sessions resolve again from the new mapping (or no knowledge base).
    */
   invalidateWorkspace(workspaceId: string): void {
     for (const [sessionId, pinnedWorkspace] of this.routeWorkspaces) {

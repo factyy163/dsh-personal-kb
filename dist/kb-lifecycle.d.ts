@@ -64,6 +64,13 @@ export declare class KbLifecycle {
     private process;
     private findStateAcrossStores;
     /**
+     * Close a queued/distilling marker left by an earlier vault selection after
+     * the workspace was switched to "No knowledge base". The Session stays
+     * archived; closing the marker keeps a later resumePending() from retrying a
+     * job that must not run for an unbound workspace.
+     */
+    private closeOrphanedPendingState;
+    /**
      * Resume queued/distilling markers left by a crash, reload, or shutdown.
      * A marker whose session is no longer archived is closed instead of retried.
      */

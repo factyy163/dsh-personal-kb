@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -688,7 +688,7 @@ test('apply follow mode falls back to the DSH default model when the session has
   assert.deepEqual(recorded.calls, [{ provider: 'default-provider', model: 'default-model' }])
 })
 
-test('a workspace vault selection overrides path routing for kb tools and on-demand recall', async (t) => {
+test('workspace vault selection overrides path routing; an unselected workspace has no knowledge base', async (t) => {
   const h = createPluginHarness({
     vaults: paths => [
       { id: 'work', path: path.join(paths.root, 'vault-work'), match: [paths.workspaceDir], default: false },
@@ -702,10 +702,10 @@ test('a workspace vault selection overrides path routing for kb tools and on-dem
         getSessionHeaders: () => [{ id: 'session-ws', cwd: paths.workspaceDir }],
       },
       {
-        id: 'ws-rules',
-        title: 'Rules',
-        sessionIds: ['session-rules'],
-        getSessionHeaders: () => [{ id: 'session-rules', cwd: paths.workspaceDir }],
+        id: 'ws-none',
+        title: 'No KB',
+        sessionIds: ['session-none'],
+        getSessionHeaders: () => [{ id: 'session-none', cwd: paths.workspaceDir }],
       },
     ],
     workspaceRoutes: { 'ws-alpha': 'general' },
@@ -715,7 +715,8 @@ test('a workspace vault selection overrides path routing for kb tools and on-dem
   const add = h.state.tools.get('kb_add')
   const search = h.state.tools.get('kb_search')
   const alphaExec = makeExec('session-ws', h.paths.workspaceDir)
-  const rulesExec = makeExec('session-rules', h.paths.workspaceDir)
+  const noneExec = makeExec('session-none', h.paths.workspaceDir)
+  const ungroupedExec = makeExec('session-ungrouped', h.paths.workspaceDir)
 
   const alphaFact = await add.execute({
     kind: 'fact',
@@ -725,22 +726,36 @@ test('a workspace vault selection overrides path routing for kb tools and on-dem
   }, alphaExec)
   assert.equal(alphaFact.vaultId, 'general', 'the workspace selection must override the cwd prefix route')
 
-  const rulesFact = await add.execute({
+  await assert.rejects(
+    () => add.execute({
+      kind: 'fact',
+      title: '不应写入',
+      content: '未选择知识库的工作区不应能写入知识。',
+      confidence: 0.9,
+    }, noneExec),
+    /当前工作区未绑定任何知识库/,
+  )
+  await assert.rejects(
+    () => search.execute({ query: 'Alpha 专属事实' }, noneExec),
+    /当前工作区未绑定任何知识库/,
+  )
+
+  const ungroupedFact = await add.execute({
     kind: 'fact',
     title: '规则事实',
-    content: '没有工作区映射的会话使用 work 库保存规则事实。',
+    content: '未归属工作区的会话使用 work 库保存规则事实。',
     confidence: 0.9,
-  }, rulesExec)
-  assert.equal(rulesFact.vaultId, 'work', 'a workspace without an override keeps path-prefix routing')
+  }, ungroupedExec)
+  assert.equal(ungroupedFact.vaultId, 'work', 'sessions outside any workspace keep path-prefix routing')
 
   const alphaHits = await search.execute({ query: 'Alpha 工作区专属知识库' }, alphaExec)
   assert.equal(alphaHits.vaultId, 'general')
   assert.ok(alphaHits.hits.some(hit => hit.id === alphaFact.entryId))
-  assert.equal(alphaHits.hits.some(hit => hit.id === rulesFact.entryId), false)
-  const rulesHits = await search.execute({ query: '规则事实' }, rulesExec)
-  assert.equal(rulesHits.vaultId, 'work')
-  assert.ok(rulesHits.hits.some(hit => hit.id === rulesFact.entryId))
-  assert.equal(rulesHits.hits.some(hit => hit.id === alphaFact.entryId), false)
+  assert.equal(alphaHits.hits.some(hit => hit.id === ungroupedFact.entryId), false)
+  const ungroupedHits = await search.execute({ query: '规则事实' }, ungroupedExec)
+  assert.equal(ungroupedHits.vaultId, 'work')
+  assert.ok(ungroupedHits.hits.some(hit => hit.id === ungroupedFact.entryId))
+  assert.equal(ungroupedHits.hits.some(hit => hit.id === alphaFact.entryId), false)
 
   const contextDefinition = h.state.contexts.find(entry => entry.name === 'personal-kb:recall')
   const payload = (sessionId, text) => ({
@@ -757,11 +772,15 @@ test('a workspace vault selection overrides path routing for kb tools and on-dem
   assert.match(alphaContext, /Alpha 专属事实/)
   assert.equal(alphaContext.includes('规则事实'), false)
 
-  await h.preStep(payload('session-rules', '规则事实是什么'))
-  const rulesContext = contextDefinition.text({ session: { id: 'session-rules' } })
-  assert.match(rulesContext, /<knowledge-recall vault="work"/)
-  assert.match(rulesContext, /规则事实/)
-  assert.equal(rulesContext.includes('Alpha 专属事实'), false)
+  await h.preStep(payload('session-none', 'Alpha 专属事实是什么'))
+  const noneContext = contextDefinition.text({ session: { id: 'session-none' } })
+  assert.equal(noneContext, '', 'a workspace without a selection must not recall from path/default routing')
+
+  await h.preStep(payload('session-ungrouped', '规则事实是什么'))
+  const ungroupedContext = contextDefinition.text({ session: { id: 'session-ungrouped' } })
+  assert.match(ungroupedContext, /<knowledge-recall vault="work"/)
+  assert.match(ungroupedContext, /规则事实/)
+  assert.equal(ungroupedContext.includes('Alpha 专属事实'), false)
 })
 
 test('a Chinese vault name flows through apply, kb tools and on-demand recall', async (t) => {
@@ -841,4 +860,32 @@ test('renaming an existing vault adopts its entries and workspace selection', as
   assert.equal(found.hits.length, 1)
   assert.equal(found.hits[0].title, '旧库知识')
   assert.ok(found.hits[0].content.includes('旧条目仍然可以被检索到'))
+})
+
+test('archiving a session in a workspace with no knowledge base skips distillation', async (t) => {
+  const sessionId = 'session-none-archive'
+  const h = createPluginHarness({
+    workspaces: paths => [{
+      id: 'ws-none',
+      title: 'No KB',
+      sessionIds: [sessionId],
+      getSessionHeaders: () => [{ id: sessionId, cwd: paths.workspaceDir }],
+    }],
+    archivedSessionIds: [sessionId],
+  })
+  t.after(() => h.close())
+
+  await h.emit('workspace/session-archived', { sessionId })
+  await delay(30)
+
+  assert.equal(h.state.readCalls, 0, 'an unbound workspace must not read the session log for distillation')
+  assert.equal(h.state.unarchiveCalls.length, 0, 'a skipped archive stays hidden and is not treated as a failure')
+  assert.equal(h.state.archived.has(sessionId), true)
+  assert.equal(readEntries(h).length, 0)
+  assert.ok(h.state.logs.some(log => log.level === 'debug' && log.message.includes('workspace with no knowledge base')))
+  assert.equal(
+    existsSync(path.join(path.dirname(h.config.workspaceRoutesPath), 'pending-archives.json')),
+    false,
+    'a workspace with no knowledge base does not wait for cold-session routing',
+  )
 })

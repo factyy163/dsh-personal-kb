@@ -90,17 +90,17 @@ const COPY = [
     ['error.providerModel', 'Provider and model must both be set or both be left empty.', '模型服务商与模型 ID 必须同时填写，或同时留空。'],
     ['error.modelRequired', 'Fixed mode requires a model to be selected.', '固定模式需要选择一个模型。'],
     ['vault.title', 'Vaults', '知识库'],
-    ['vault.hint', 'Each vault has its own SQLite database. Workspace paths route by longest prefix; an empty match list with Default enabled is the fallback. Removing a vault only removes this configuration — its kb.sqlite and existing knowledge stay on disk.', '每个知识库拥有独立的 SQLite 数据库。工作区按最长路径前缀匹配；匹配列表留空并开启“默认库”的可作为兜底。移除知识库只会删除配置项，磁盘上的 kb.sqlite 与已有知识会保留。'],
-    ['vault.empty', 'No vaults are configured. Recall and archive distillation stay idle until you add one.', '尚未配置知识库。添加一个后才会启用自动召回与归档沉淀。'],
+    ['vault.hint', 'Each vault has its own SQLite database. Workspaces choose their vault under Workspace knowledge bases; path prefixes and a default vault apply only to sessions not assigned to any workspace. Removing a vault only removes this configuration — its kb.sqlite and existing knowledge stay on disk.', '每个知识库拥有独立的 SQLite 数据库。工作区在“工作区知识库”中选择自己的库；路径前缀与默认库仅用于未归属任何工作区的会话。移除知识库只会删除配置项，磁盘上的 kb.sqlite 与已有知识会保留。'],
+    ['vault.empty', 'No vaults are configured. Recall and archive distillation stay idle until you add one and select it for a workspace.', '尚未配置知识库。添加一个并在“工作区知识库”中为工作区选择后，才会启用自动召回与归档沉淀。'],
     ['vault.unnamed', 'Vault {index}', '知识库 #{index}'],
     ['vault.id', 'Vault name', '知识库名称'],
     ['vault.id.hint', 'Shown as the knowledge-base name. Starts with a Chinese character, letter or digit; may contain Chinese characters, letters, digits, “.”, “_” or “-”, max 64 characters. Renaming an existing vault keeps its knowledge as long as the data directory stays the same.', '显示为知识库名称。需以中文、字母或数字开头，可含中文、字母、数字、.、_、-，最多 64 个字符。重命名已有知识库时只要数据目录不变，已有知识会自动归到新名称下。'],
     ['vault.path', 'Data directory', '数据目录'],
     ['vault.path.hint', 'Holds kb.sqlite; supports ~ for your home directory.', '存放 kb.sqlite；支持用 ~ 表示用户主目录。'],
     ['vault.match', 'Workspace prefixes', '匹配的工作区前缀'],
-    ['vault.match.hint', 'One prefix per line, supports ~. The longest match wins.', '每行一个路径前缀，支持 ~；最长匹配优先。'],
+    ['vault.match.hint', 'One prefix per line, supports ~. The longest match wins. Used only for sessions not assigned to any workspace.', '每行一个路径前缀，支持 ~；最长匹配优先。仅用于未归属任何工作区的会话。'],
     ['vault.default', 'Default vault', '默认库'],
-    ['vault.default.hint', 'Fallback when a workspace has a cwd but no prefix matches; sessions without a usable cwd never fall back. At most one vault can be default.', '有工作区路径但无前缀匹配时使用；没有可用 cwd 的会话不会回退到默认库。最多只能有一个默认库。'],
+    ['vault.default.hint', 'Fallback for ungrouped sessions with a cwd but no prefix match; sessions without a usable cwd never fall back. At most one vault can be default.', '未归属工作区、有工作区路径但无前缀匹配时使用；没有可用 cwd 的会话不会回退到默认库。最多只能有一个默认库。'],
     ['vault.removeLabel', 'Remove vault {index} ({name})', '移除知识库 #{index}（{name}）'],
     ['recall.title', 'On-demand recall', '按需召回'],
     ['recall.hint', 'Retrieves knowledge for each new turn and injects a <knowledge-recall> reference block.', '每轮新输入到达时检索知识并注入 <knowledge-recall> 参考块。'],
@@ -157,10 +157,10 @@ const COPY = [
     ['settings.workspaceHint', 'Per-workspace vault: right-click a workspace → Knowledge base, or open Settings → Workspace knowledge bases.', '工作区专属知识库：右键工作区 → 知识库，或在 Settings → 工作区知识库 中设置。'],
     ['workspace.nav', 'Workspace knowledge bases', '工作区知识库'],
     ['workspace.title', 'Workspace knowledge bases', '工作区知识库'],
-    ['workspace.subtitle', 'Choose which vault each workspace lands in. The selection applies to every session in that workspace, including existing and archived sessions, and takes effect from the next turn, tool call, or archive without reloading the plugin.', '为每个工作区选择落到的知识库。选择对该工作区的全部会话生效（含已有会话与归档会话），从下一轮对话、下一次工具调用或归档起生效，无需重载插件。'],
-    ['workspace.autoNote', 'Without a workspace selection, the path-prefix rules and default vault from plugin settings apply. New workspaces start on Automatic.', '未选择时，使用插件设置中的路径前缀规则与默认库。新工作区默认使用“自动”。'],
-    ['workspace.auto', 'Automatic (path prefixes + default vault)', '自动（按路径前缀 + 默认库）'],
-    ['workspace.autoShort', 'Automatic', '自动'],
+    ['workspace.subtitle', 'Choose a vault for each workspace, or No knowledge base. Workspace sessions use only this choice; ungrouped sessions still follow the path-prefix rules and default vault from plugin settings. The selection applies to every session in that workspace, including existing and archived sessions, and takes effect from the next turn, tool call, or archive without reloading the plugin.', '为每个工作区选择知识库，或选择“无知识库”。工作区内的会话只使用这里的选择；未归属任何工作区的会话仍按插件设置中的路径前缀与默认库路由。选择对该工作区的全部会话生效（含已有会话与归档会话），从下一轮对话、下一次工具调用或归档起生效，无需重载插件。'],
+    ['workspace.noneNote', 'New workspaces start with No knowledge base: until you choose a vault, their sessions do not auto-recall, do not distill on archive, and kb_* tools report that no vault is bound. Path prefixes and the default vault apply only to sessions not grouped into any workspace.', '新工作区默认使用“无知识库”：在选择知识库之前，其会话不会自动召回、不会在归档时沉淀，kb_* 工具也会提示未绑定。路径前缀与默认库仅用于未归属任何工作区的会话。'],
+    ['workspace.none', 'No knowledge base', '无知识库'],
+    ['workspace.noneShort', 'No knowledge base', '无知识库'],
     ['workspace.fieldLabel', 'Knowledge base', '知识库'],
     ['workspace.selectLabel', 'Knowledge base for {workspace}', '{workspace} 使用的知识库'],
     ['workspace.sessions', '{count} sessions', '{count} 个会话'],
@@ -169,7 +169,7 @@ const COPY = [
     ['workspace.saveFailed', 'Could not save: {message}', '保存失败：{message}'],
     ['workspace.saveFailedShort', 'Could not save workspace knowledge base', '无法保存工作区知识库设置'],
     ['workspace.saved', 'Saved: {workspace} → {vault}', '已保存：{workspace} → {vault}'],
-    ['workspace.savedAuto', 'Saved: {workspace} uses automatic routing', '已保存：{workspace} 使用自动路由'],
+    ['workspace.savedNone', 'Saved: {workspace} is set to No knowledge base', '已保存：{workspace} 不绑定知识库'],
     ['workspace.saving', 'Saving…', '保存中…'],
     ['workspace.refresh', 'Refresh', '刷新'],
     ['workspace.retry', 'Retry', '重试'],
@@ -177,7 +177,7 @@ const COPY = [
     ['workspace.noVaults', 'No vaults are configured. Add a vault in Plugins → Personal knowledge base first.', '尚未配置知识库。请先在 Plugins → 个人知识库 中添加知识库。'],
     ['workspace.menu', 'Knowledge base', '知识库'],
     ['workspace.menuLabel', 'Knowledge base ({current})', '知识库（当前：{current}）'],
-    ['workspace.menuAuto', 'Automatic (path prefixes + default)', '自动（按路径前缀 + 默认库）'],
+    ['workspace.menuNone', 'No knowledge base', '无知识库'],
     ['workspace.menuReadFailed', 'Knowledge bases are unavailable', '知识库暂时不可用'],
     ['vault.view', 'View / edit', '查看 / 修正'],
     ['vault.export', 'Export', '导出'],
@@ -2309,7 +2309,7 @@ function WorkspaceKbSection(props) {
                 [workspaceId]: {
                     kind: 'success',
                     text: vaultId === null
-                        ? tt('workspace.savedAuto', { workspace: workspaceName })
+                        ? tt('workspace.savedNone', { workspace: workspaceName })
                         : tt('workspace.saved', { workspace: workspaceName, vault: vaultId }),
                 },
             }));
@@ -2350,7 +2350,7 @@ function WorkspaceKbSection(props) {
         phase === 'ready' ? (React.createElement(React.Fragment, null,
             vaults.length === 0 ? (React.createElement("div", { className: "pkb-banner is-notice", role: "status", "data-pkb-notice": "no-vaults" },
                 React.createElement("p", null, t('workspace.noVaults')))) : null,
-            React.createElement("p", { className: "pkb-hint" }, t('workspace.autoNote')),
+            React.createElement("p", { className: "pkb-hint" }, t('workspace.noneNote')),
             rows.length === 0 ? (React.createElement("div", { className: "pkb-card" },
                 React.createElement("p", { className: "pkb-empty" }, t('workspace.noWorkspaces')))) : (React.createElement("div", { className: "pkb-workspace-list", role: "list" }, rows.map((workspace) => {
                 const workspaceId = String(workspace?.workspaceId ?? '');
@@ -2366,7 +2366,7 @@ function WorkspaceKbSection(props) {
                     React.createElement("div", { className: "pkb-workspace-control" },
                         React.createElement("label", { className: "pkb-label", htmlFor: `pkb-ws-${workspaceId}` }, t('workspace.fieldLabel')),
                         React.createElement("select", { id: `pkb-ws-${workspaceId}`, className: "pkb-input", "data-pkb-workspace-select": workspaceId, value: current, disabled: busy || vaults.length === 0, "aria-label": t('workspace.selectLabel', { workspace: workspaceName }), onChange: (event) => { void change(workspace, event.target.value); } },
-                            React.createElement("option", { value: "" }, t('workspace.auto')),
+                            React.createElement("option", { value: "" }, t('workspace.none')),
                             vaults.map((vault) => (React.createElement("option", { key: vault.id, value: vault.id },
                                 vault.id,
                                 vault.default === true ? ` (${t('vault.default')})` : '')))),
@@ -2401,11 +2401,11 @@ function registerWorkspaceVaultMenu(ctx, call, contextMenus) {
                     if (!saved || saved.ok !== true)
                         throw new Error(saved?.error?.message || tt('error.unknown'));
                     contextMenus.notify(vaultId === null
-                        ? tt('workspace.savedAuto', { workspace: workspaceName })
+                        ? tt('workspace.savedNone', { workspace: workspaceName })
                         : tt('workspace.saved', { workspace: workspaceName, vault: vaultId }), true);
                 };
                 const children = [
-                    { id: 'auto', label: `${current === null ? '✓ ' : ''}${tt('workspace.menuAuto')}`, run: runFor(null), failureLabel },
+                    { id: 'none', label: `${current === null ? '✓ ' : ''}${tt('workspace.menuNone')}`, run: runFor(null), failureLabel },
                     ...vaults.map((vault) => ({
                         id: `vault:${vault.id}`,
                         label: `${current === vault.id ? '✓ ' : ''}${vault.id}${vault.default === true ? ` (${tt('vault.default')})` : ''}`,
@@ -2415,7 +2415,7 @@ function registerWorkspaceVaultMenu(ctx, call, contextMenus) {
                 ];
                 return [{
                         id: 'vault-menu',
-                        label: tt('workspace.menuLabel', { current: current ?? tt('workspace.autoShort') }),
+                        label: tt('workspace.menuLabel', { current: current ?? tt('workspace.noneShort') }),
                         icon: { key: 'personal-kb' },
                         children,
                     }];

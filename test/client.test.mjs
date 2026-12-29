@@ -423,6 +423,16 @@ test('client locale keeps English and Chinese model-source copy in sync', () => 
   assert.equal(zh['viewer.tabSummary'], 'Markdown 摘要')
   assert.equal(en['viewer.tabEntries'], 'Entries / correction')
   assert.equal(zh['viewer.tabEntries'], '条目 / 修正')
+  assert.equal(en['workspace.none'], 'No knowledge base')
+  assert.equal(zh['workspace.none'], '无知识库')
+  assert.equal(en['workspace.menuNone'], 'No knowledge base')
+  assert.equal(zh['workspace.menuNone'], '无知识库')
+  assert.match(en['workspace.noneNote'], /New workspaces start with No knowledge base/)
+  assert.match(zh['workspace.noneNote'], /新工作区默认使用“无知识库”/)
+  assert.equal(en['workspace.savedNone'], 'Saved: {workspace} is set to No knowledge base')
+  assert.equal(zh['workspace.savedNone'], '已保存：{workspace} 不绑定知识库')
+  assert.equal(en['workspace.autoNote'], undefined)
+  assert.equal(zh['workspace.autoNote'], undefined)
   assert.match(zh['viewer.summaryHint'], /summary\.md 会自动更新/)
   assert.match(zh['viewer.deleteWarning'], /无法恢复/)
 })
@@ -1927,6 +1937,10 @@ test('workspace knowledge-base section lists workspaces and saves or clears a se
   let select = renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' })
   assert.equal(select.props.value, '')
   assert.equal(select.findAllByType('option').length, 3)
+  assert.deepEqual(
+    select.findAllByType('option').map(option => textContent(option)),
+    ['无知识库', 'work', 'general (默认库)'],
+  )
   assert.equal(select.props['aria-label'], 'Alpha 使用的知识库')
 
   await TestRenderer.act(async () => {
@@ -1947,7 +1961,7 @@ test('workspace knowledge-base section lists workspaces and saves or clears a se
   assert.equal(clears.length, 2)
   assert.deepEqual({ ...clears[1].payload }, { workspaceId: 'ws-a', vaultId: null })
   assert.equal(renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' }).props.value, '')
-  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /Alpha 使用自动路由/)
+  assert.match(textContent(renderer.root.findByProps({ 'data-pkb-workspace-row': 'ws-a' })), /Alpha 不绑定知识库/)
   await TestRenderer.act(async () => { renderer.unmount() })
 })
 
@@ -2011,7 +2025,7 @@ test('workspace knowledge-base section displays and saves Chinese vault names', 
   const select = renderer.root.findByProps({ 'data-pkb-workspace-select': 'ws-a' })
   assert.deepEqual(
     select.findAllByType('option').map(option => textContent(option)),
-    ['自动（按路径前缀 + 默认库）', '我的知识库 (默认库)', 'general'],
+    ['无知识库', '我的知识库 (默认库)', 'general'],
   )
   await TestRenderer.act(async () => {
     select.props.onChange({ target: { value: '我的知识库' } })
@@ -2052,7 +2066,7 @@ test('workspace context menu shows the current vault and saves a selection with 
   const parent = actions[0]
   assert.equal(parent.label, '知识库（当前：work）')
   assert.equal(parent.icon.key, 'personal-kb')
-  assert.deepEqual([...parent.children.map(child => child.id)], ['auto', 'vault:work', 'vault:general'])
+  assert.deepEqual([...parent.children.map(child => child.id)], ['none', 'vault:work', 'vault:general'])
   assert.equal(parent.children.find(child => child.id === 'vault:work').label, '✓ work')
   assert.equal(parent.children.find(child => child.id === 'vault:general').label, 'general (默认库)')
 
@@ -2064,9 +2078,12 @@ test('workspace context menu shows the current vault and saves a selection with 
 
   const refreshed = await state.contextMenu.resolve(target.value, new AbortController().signal)
   assert.equal(refreshed[0].label, '知识库（当前：general）')
-  await refreshed[0].children.find(child => child.id === 'auto').run()
+  await refreshed[0].children.find(child => child.id === 'none').run()
   assert.deepEqual({ ...calls.filter(entry => entry.endpoint === 'workspace-save')[1].payload }, { workspaceId: 'ws-a', vaultId: null })
-  assert.deepEqual({ text: state.notices[1].text, success: state.notices[1].success }, { text: '已保存：Alpha 使用自动路由', success: true })
+  assert.deepEqual({ text: state.notices[1].text, success: state.notices[1].success }, { text: '已保存：Alpha 不绑定知识库', success: true })
+  const unbound = await state.contextMenu.resolve(target.value, new AbortController().signal)
+  assert.equal(unbound[0].label, '知识库（当前：无知识库）')
+  assert.equal(unbound[0].children.find(child => child.id === 'none').label, '✓ 无知识库')
 
   // A read failure degrades to one disabled row, not a crashed menu.
   const failing = loadClient({ rpc: { call: async () => ({ ok: false, error: { message: 'offline' } }) } })

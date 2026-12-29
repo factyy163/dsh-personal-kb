@@ -20,7 +20,9 @@ function resolveSessionVault(deps: ToolDeps, agent: Agent | undefined): { vaultI
   const session = agent.session
   const vault = deps.router.resolveForSession(session.id, session.header.cwd)
   if (vault === null) {
-    throw new Error('当前会话的工作区未绑定任何知识库；请在 dsh-personal-kb 的 vaults 配置中添加匹配规则或默认库。')
+    throw new Error(deps.router.hasWorkspace(session.id)
+      ? '当前工作区未绑定任何知识库；请在 设置 → 工作区知识库 中为该工作区选择一个知识库。'
+      : '当前会话未绑定任何知识库；请在 dsh-personal-kb 设置中配置路径前缀或默认库。')
   }
   const store = deps.stores.get(vault.id)
   if (store === undefined) throw new Error(`知识库 "${vault.id}" 的存储未打开。`)

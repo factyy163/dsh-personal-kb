@@ -2,6 +2,27 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/)。更完整的模块设计、API 核对与状态机说明见 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)。
 
+## 0.4.0 — 2026-12-29
+
+### 破坏性变更
+
+- **工作区知识库默认改为“无知识库”**：`Settings → 工作区知识库` 与工作区右键菜单不再提供“自动（按路径前缀 + 默认库）”，改为“无知识库”。工作区没有显式选择（包括新增工作区、映射被清除、所选知识库被删除或悬空）时，该工作区的会话**不自动召回、不在归档时沉淀**，`kb_search` / `kb_add` 会明确提示未绑定知识库；不再回退到路径前缀或默认库。此前停留在“自动”的存量工作区升级后显示为“无知识库”，需要时请重新选择一个知识库。
+- **兼容边界**：未归属任何工作区的会话仍按 `vaults[].match` 路径前缀与 `default` 库路由；配置格式、`workspace-vaults.json`（`version: 1`）以及 `/personal-kb` 的 `workspace-read` / `workspace-save` 契约不变（`vaultId: null` 仍表示清除工作区选择，现在语义为无知识库）。
+
+### 改进
+
+- **路由**：`KbRouter.resolveForSession` 对归属于工作区的会话只使用显式选择；无选择、悬空或已删除时清除该会话旧 pin 并返回 `null`，不会复用旧 pin 或 cwd 路径规则。新增 `hasWorkspace(sessionId)` 供工具、召回与归档区分“工作区明确无库”和“未归属工作区的冷会话”。
+- **归档跳过**：`KbLifecycle` 在工作区无知识库时直接跳过归档后续处理：不读取会话日志、不调用 LLM、不写 pending-routing、不改动归档状态，也不做失败补偿；若切换前已有排队/运行中的旧任务，`resolveVaultSync` 不会复用 preferred vault，排队标记会关闭为 `unarchived`，`rerunRequested` 也不会在无库工作区上重跑。
+- **工具提示**：`kb_search` / `kb_add` 在无库工作区提示“当前工作区未绑定任何知识库；请在 设置 → 工作区知识库 中为该工作区选择一个知识库”，未归属工作区时提示配置路径前缀或默认库。
+- **Client**：工作区设置页与右键菜单选项改为“无知识库”，新工作区默认选中；保存清除调用 `workspace-save { vaultId: null }`，反馈改为“不绑定知识库”；新增说明文案解释新工作区默认无库、路径前缀/默认库仅用于未归属工作区的会话；知识库 `match` / `default` 字段提示同步限定适用范围。
+- **文档**：README、架构文档与中英文插件描述同步更新工作区选择、路由、归档与测试覆盖说明。
+
+### 验证
+
+- Host + Client 类型检查通过；**143/143** 项自动化测试通过（`pnpm run check`）；`pnpm run build` 重建 `dist/`。
+- 新增/调整测试覆盖：工作区无选择/悬空选择不回退路径或默认库并清除 stale pin、未归属工作区会话继续按路径路由、无库工作区 `kb_add`/`kb_search` 与自动召回均不绑定、无库工作区归档不读日志/不入 pending/不改归档状态、工作区切换为无库后旧排队任务关闭且不蒸馏；Client 设置页下拉与右键菜单显示“无知识库”并保存 `null`，中英文文案键一致。
+- 本机 DSH `0.4.0-rc.1` Desktop Host 下通过 `plugin_manager` 将 `include:personal-kb` 从 enabled false 切回 true（`application: applied`）；`cordis_inspect` 确认 Host Config 条目仍为 schema、`settings.section` 中 `personal-kb-workspaces` occupant `active=true`。未在真实窗口点击设置页或执行真实归档。
+
 ## 0.3.0 — 2026-12-29
 
 ### 新增

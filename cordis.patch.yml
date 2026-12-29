@@ -1,6 +1,8 @@
 # dsh-personal-kb bundle patch.
 # Vault paths and workspace prefixes use `~` for the user's home directory.
-# The longest matching prefix wins; `general` is the fallback for other projects.
+# Path prefixes and the default vault apply only to sessions outside any workspace.
+# Workspaces select their vault in Settings → Workspace knowledge bases; new
+# workspaces default to "No knowledge base" and do not recall or distill.
 # Vault ids (displayed as knowledge-base names) may contain Chinese/Unicode letters.
 - insert:
     - id: personal-kb

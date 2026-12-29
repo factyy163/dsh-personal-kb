@@ -155,6 +155,9 @@ export class KbLifecycle {
             startedAt: null,
             finishedAt: null,
           })
+        } else if (this.router.hasWorkspace(sessionId)) {
+          this.clearPendingRouting(sessionId)
+          this.closeOrphanedPendingState(sessionId)
         } else if (this.config.vaults.length > 0) {
           this.markPendingRouting(sessionId)
         }
@@ -170,6 +173,12 @@ export class KbLifecycle {
       this.rerunRequested.delete(sessionId)
       const resolved = this.resolveVaultSync(sessionId)
       if (resolved === null) {
+        if (this.router.hasWorkspace(sessionId)) {
+          this.clearPendingRouting(sessionId)
+          this.closeOrphanedPendingState(sessionId)
+          this.logger.debug?.(`personal-kb: archived session ${sessionId} belongs to a workspace with no knowledge base; leaving it untouched`)
+          return
+        }
         if (this.config.vaults.length === 0) {
           this.logger.debug?.(`personal-kb: archived session ${sessionId} has no vault binding; leaving it untouched`)
           return
@@ -233,13 +242,15 @@ export class KbLifecycle {
 
   private resolveVaultSync(sessionId: string, preferredVaultId?: string): { vault: VaultConfig; store: KbStore } | null {
     // A workspace selection (or an existing pin derived from it) wins, including
-    // when the session has no cwd available here. This also overrides a stale
-    // queued job's preferred vault after the workspace mapping was changed.
+    // when the session has no cwd available here. A workspace without a
+    // selection has no knowledge base at all; never reuse a stale queued job's
+    // preferred vault or fall back to path rules for it.
     const routed = this.router.resolveForSession(sessionId)
     if (routed !== null) {
       const store = this.stores.get(routed.id)
       if (store !== undefined) return { vault: routed, store }
     }
+    if (this.router.hasWorkspace(sessionId)) return null
     if (preferredVaultId !== undefined) {
       const preferredVault = this.router.getVault(preferredVaultId)
       const preferredStore = this.stores.get(preferredVaultId)
@@ -289,8 +300,14 @@ export class KbLifecycle {
             if (this.ctx.workspaceRegistry.archivedSessionIds.includes(item.sessionId as SessionId)) {
               const rapid = this.resolveVaultSync(item.sessionId, item.preferredVaultId)
               if (rapid === null) {
-                this.markPendingRouting(item.sessionId)
-                this.enqueue({ sessionId: item.sessionId })
+                if (this.router.hasWorkspace(item.sessionId)) {
+                  this.clearPendingRouting(item.sessionId)
+                  this.closeOrphanedPendingState(item.sessionId)
+                } else {
+                  this.markPendingRouting(item.sessionId)
+                  this.enqueue({ sessionId: item.sessionId })
+                  queuedRerun = true
+                }
               } else {
                 this.clearPendingRouting(item.sessionId)
                 rapid.store.setSessionState(item.sessionId, 'queued', {
@@ -301,8 +318,11 @@ export class KbLifecycle {
                   finishedAt: null,
                 })
                 this.enqueue({ sessionId: item.sessionId, preferredVaultId: rapid.vault.id })
+                queuedRerun = true
               }
-              queuedRerun = true
+            } else {
+              this.clearPendingRouting(item.sessionId)
+              this.closeOrphanedPendingState(item.sessionId)
             }
           } catch (error) {
             this.logger.warn(`personal-kb: could not enqueue rerun for ${item.sessionId}: ${errorMessage(error)}`)
@@ -339,12 +359,19 @@ export class KbLifecycle {
         return
       }
       resolved = this.resolveVaultSync(sessionId, item.preferredVaultId)
+      if (resolved === null && this.router.hasWorkspace(sessionId)) {
+        this.clearPendingRouting(sessionId)
+        this.closeOrphanedPendingState(sessionId)
+        this.logger.debug?.(`personal-kb: archived session ${sessionId} belongs to a workspace with no knowledge base; leaving it untouched`)
+        return
+      }
       if (resolved === null) {
         prefetched = await this.ctx.sessionQuery.readSession(sessionId as SessionId)
         if (this.isArchiveEventUnloading()) throw new Error('plugin unloading during distillation')
         const vault = this.router.resolveForSession(sessionId, prefetched.session.cwd)
         const store = vault === null ? undefined : this.stores.get(vault.id)
         if (vault === null || store === undefined) {
+          this.closeOrphanedPendingState(sessionId)
           this.logger.debug?.(`personal-kb: archived session ${sessionId} has no vault binding; leaving it untouched`)
           this.clearPendingRouting(sessionId)
           return
@@ -484,6 +511,30 @@ export class KbLifecycle {
       if (store.getSessionState(sessionId) !== undefined) return { vaultId, store }
     }
     return undefined
+  }
+
+  /**
+   * Close a queued/distilling marker left by an earlier vault selection after
+   * the workspace was switched to "No knowledge base". The Session stays
+   * archived; closing the marker keeps a later resumePending() from retrying a
+   * job that must not run for an unbound workspace.
+   */
+  private closeOrphanedPendingState(sessionId: string): void {
+    const known = this.findStateAcrossStores(sessionId)
+    if (known === undefined) return
+    const existing = known.store.getSessionState(sessionId)
+    if (existing === undefined || (existing.state !== 'queued' && existing.state !== 'distilling')) return
+    try {
+      known.store.setSessionState(sessionId, 'unarchived', {
+        error: null,
+        runId: null,
+        itemCount: null,
+        startedAt: null,
+        finishedAt: this.now(),
+      })
+    } catch (error) {
+      this.logger.warn(`personal-kb: could not close stale distillation state for ${sessionId}: ${errorMessage(error)}`)
+    }
   }
 
   /**
