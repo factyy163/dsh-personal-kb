@@ -65,6 +65,27 @@ export class WorkspaceVaultStore {
         this.vaultIds = new Set(options.vaultIds);
         this.logger = options.logger;
         this.load();
+        this.applyRenames(options.renamedVaultIds);
+    }
+    applyRenames(renamedVaultIds) {
+        if (renamedVaultIds === undefined || renamedVaultIds.size === 0)
+            return;
+        let changed = false;
+        for (const [workspaceId, vaultId] of this.assignments) {
+            const next = renamedVaultIds.get(vaultId);
+            if (next !== undefined && next !== vaultId && this.vaultIds.has(next)) {
+                this.assignments.set(workspaceId, next);
+                changed = true;
+            }
+        }
+        if (!changed)
+            return;
+        try {
+            this.persist();
+        }
+        catch (error) {
+            this.logger?.warn?.(`personal-kb: could not persist renamed workspace vault selections: ${error instanceof Error ? error.message : String(error)}`);
+        }
     }
     load() {
         let raw;

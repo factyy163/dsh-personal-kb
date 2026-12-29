@@ -50,6 +50,23 @@ test('workspace vault assignments support Chinese vault names', (t) => {
   assert.throws(() => reopened.set('ws-zh', '不存在'), /Unknown vault/)
 })
 
+test('workspace vault selections follow a renamed vault id', (t) => {
+  const dir = tempDir(t)
+  const file = path.join(dir, 'workspace-vaults.json')
+  writeFileSync(file, JSON.stringify({ version: 1, workspaces: { 'ws-zh': '旧名称', 'ws-keep': 'general' } }), 'utf8')
+  const store = new WorkspaceVaultStore({
+    filePath: file,
+    vaultIds: ['中文知识库', 'general'],
+    renamedVaultIds: new Map([['旧名称', '中文知识库']]),
+  })
+  assert.equal(store.get('ws-zh'), '中文知识库')
+  assert.equal(store.get('ws-keep'), 'general')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {
+    version: 1,
+    workspaces: { 'ws-keep': 'general', 'ws-zh': '中文知识库' },
+  })
+})
+
 test('workspace vault assignments hide dangling vault ids and survive a malformed-file read', (t) => {
   const dir = tempDir(t)
   const file = path.join(dir, 'workspace-vaults.json')

@@ -44,7 +44,10 @@ export declare class WorkspaceVaultStore {
         filePath: string;
         vaultIds: readonly string[];
         logger?: KbLogger;
+        /** Old vault ids adopted by renamed vaults; their workspace selections follow the rename. */
+        renamedVaultIds?: ReadonlyMap<string, string>;
     });
+    private applyRenames;
     private load;
     private persist;
     /** Selected vault for a workspace, or undefined when unset or no longer configured. */

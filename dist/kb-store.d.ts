@@ -144,10 +144,22 @@ export declare class KbStore {
     private readonly db;
     private readonly now;
     private closed;
+    private adoptedVaultIdValue;
     constructor(vaultId: string, filePath: string, options?: {
         now?: () => number;
     });
     private migrate;
+    /**
+     * A vault's data directory is its stable identity in practice: users may
+     * rename the vault (including to a Chinese name) while keeping the same
+     * `kb.sqlite`. When the database contains records under exactly one other
+     * vault id, re-label those rows to the configured name so entries, search
+     * index, session states and distill runs stay visible after the rename.
+     * Ambiguous databases with several old ids are left untouched.
+     */
+    private adoptExistingVaultId;
+    /** Previous vault id adopted from the database when the configured name changed. */
+    get adoptedVaultId(): string | undefined;
     private assertOpen;
     private transaction;
     close(): void;

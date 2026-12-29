@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -239,7 +239,7 @@ function createPluginHarness(options = {}) {
   })
 
   if (options.preseed !== undefined) {
-    const seedStore = new KbStore(primary.id, dbPath)
+    const seedStore = new KbStore(options.preseedVaultId ?? primary.id, dbPath)
     try {
       options.preseed(seedStore)
     } finally {
@@ -780,4 +780,39 @@ test('a Chinese vault name flows through apply, kb tools and on-demand recall', 
   assert.match(recalled, /<knowledge-recall vault="项目知识库" source="personal-kb">/)
   assert.ok(recalled.includes('中文名称的知识库需要正常保存并召回。'))
   assert.equal(h.state.timeouts.length, 0)
+})
+
+test('renaming an existing vault adopts its entries and workspace selection', async (t) => {
+  const h = createPluginHarness({
+    vaults: paths => [{ id: '中文知识库', path: paths.vaultDir, match: [], default: true }],
+    preseedVaultId: '旧名称',
+    preseed: (store) => {
+      store.upsert({
+        kind: 'fact',
+        title: '旧库知识',
+        content: '知识库改名后，旧条目仍然可以被检索到。',
+        confidence: 0.9,
+      }, { minActiveConfidence: 0.65, mergeSimilarity: 0.82 })
+    },
+    workspaces: paths => [{
+      id: 'ws-rename',
+      title: 'Rename',
+      sessionIds: ['session-rename'],
+      getSessionHeaders: () => [{ id: 'session-rename', cwd: paths.workspaceDir }],
+    }],
+    workspaceRoutes: { 'ws-rename': '旧名称' },
+  })
+  t.after(() => h.close())
+
+  const mapping = JSON.parse(readFileSync(h.config.workspaceRoutesPath, 'utf8'))
+  assert.deepEqual(mapping.workspaces, { 'ws-rename': '中文知识库' })
+  assert.ok(h.state.logs.some(log => log.level === 'info' && log.message.includes('adopted renamed vault ids')))
+
+  const search = h.state.tools.get('kb_search')
+  assert.ok(search)
+  const found = await search.execute({ query: '旧库知识' }, makeExec('session-rename', h.paths.workspaceDir))
+  assert.equal(found.vaultId, '中文知识库')
+  assert.equal(found.hits.length, 1)
+  assert.equal(found.hits[0].title, '旧库知识')
+  assert.ok(found.hits[0].content.includes('旧条目仍然可以被检索到'))
 })

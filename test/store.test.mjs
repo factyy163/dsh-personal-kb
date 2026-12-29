@@ -277,6 +277,67 @@ test('schema v1 vaults drop the removed daily timestamp column on open', (t) => 
   }
 })
 
+test('renaming a vault id adopts existing database rows under the new name', (t) => {
+  const helper = testStore(t)
+  let store = helper.open('旧名称')
+  const entry = store.upsert({
+    kind: 'fact',
+    title: '重命名后的知识',
+    content: '知识库改名后，原有条目仍然可以被检索到。',
+    tags: ['rename'],
+    confidence: 0.9,
+  }, UPSERT)
+  store.setSessionState('session-rename', 'archived', { itemCount: 1, finishedAt: 200 })
+  const runId = store.beginDistillRun({ sessionId: 'session-rename', startedAt: 100 })
+  store.finishDistillRun(runId, { finishedAt: 200, state: 'success', inserted: 1 })
+  store.markDistilled(555)
+  store.close()
+
+  store = helper.open('中文知识库')
+  assert.equal(store.adoptedVaultId, '旧名称')
+  assert.equal(store.getMeta().vaultId, '中文知识库')
+  assert.equal(store.getMeta().lastDistillAt, 555)
+  assert.equal(store.getMeta().entryCount, 1)
+  const entries = store.listEntries({ status: 'active' })
+  assert.equal(entries.length, 1)
+  assert.equal(entries[0]?.id, entry.entry.id)
+  assert.equal(entries[0]?.vaultId, '中文知识库')
+  assert.equal(store.search('重命名 知识', { limit: 5 })[0]?.entry.id, entry.entry.id)
+  assert.equal(store.getSessionState('session-rename')?.vaultId, '中文知识库')
+  assert.equal(store.listRecentDistillRuns(10)[0]?.vaultId, '中文知识库')
+  assert.equal(store.listRecentDistillRuns(10)[0]?.sessionId, 'session-rename')
+  store.close()
+
+  store = helper.open('中文知识库')
+  assert.equal(store.adoptedVaultId, undefined)
+  assert.equal(store.listEntries({ status: 'active' })[0]?.id, entry.entry.id)
+  assert.equal(store.getMeta().entryCount, 1)
+})
+
+test('vault id adoption leaves ambiguous multi-id databases untouched', (t) => {
+  const helper = testStore(t)
+  let store = helper.open('旧名称')
+  store.upsert({
+    kind: 'fact',
+    title: '多标识旧库',
+    content: '数据库里同时存在多个 vault_id 时不做自动接管。',
+    confidence: 0.9,
+  }, UPSERT)
+  store.close()
+
+  const legacy = new DatabaseSync(helper.file)
+  legacy.exec(`
+    UPDATE vault_meta SET vault_id = '旧标识-B' WHERE vault_id = '旧名称';
+    UPDATE knowledge_fts SET vault_id = '旧标识-B';
+  `)
+  legacy.close()
+
+  store = helper.open('新名称')
+  assert.equal(store.adoptedVaultId, undefined)
+  assert.equal(store.listEntries({ status: 'all' }).length, 0)
+  assert.equal(store.getSessionState('none'), undefined)
+})
+
 test('session state and distill run records round-trip', (t) => {
   const store = testStore(t).open()
   store.setSessionState('s1', 'queued', { error: null, runId: null })

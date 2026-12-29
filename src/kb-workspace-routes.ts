@@ -90,11 +90,36 @@ export class WorkspaceVaultStore {
   private readonly logger?: KbLogger
   private readonly assignments = new Map<string, string>()
 
-  constructor(options: { filePath: string; vaultIds: readonly string[]; logger?: KbLogger }) {
+  constructor(options: {
+    filePath: string
+    vaultIds: readonly string[]
+    logger?: KbLogger
+    /** Old vault ids adopted by renamed vaults; their workspace selections follow the rename. */
+    renamedVaultIds?: ReadonlyMap<string, string>
+  }) {
     this.filePath = options.filePath
     this.vaultIds = new Set(options.vaultIds)
     this.logger = options.logger
     this.load()
+    this.applyRenames(options.renamedVaultIds)
+  }
+
+  private applyRenames(renamedVaultIds: ReadonlyMap<string, string> | undefined): void {
+    if (renamedVaultIds === undefined || renamedVaultIds.size === 0) return
+    let changed = false
+    for (const [workspaceId, vaultId] of this.assignments) {
+      const next = renamedVaultIds.get(vaultId)
+      if (next !== undefined && next !== vaultId && this.vaultIds.has(next)) {
+        this.assignments.set(workspaceId, next)
+        changed = true
+      }
+    }
+    if (!changed) return
+    try {
+      this.persist()
+    } catch (error) {
+      this.logger?.warn?.(`personal-kb: could not persist renamed workspace vault selections: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   private load(): void {

@@ -1,6 +1,6 @@
 {
   "name": "dsh-personal-kb",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Self-built personal knowledge base for DeepSeek Harness: per-project vault routing with Unicode/Chinese names, SQLite FTS5 recall, archive-triggered distillation, kb_* tools, and a Client settings page.",
   "keywords": [
     "deepseek",

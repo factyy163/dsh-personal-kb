@@ -291,6 +291,7 @@ export class KbStore {
     db;
     now;
     closed = false;
+    adoptedVaultIdValue;
     constructor(vaultId, filePath, options = {}) {
         this.vaultId = vaultId;
         this.filePath = path.resolve(filePath);
@@ -392,11 +393,67 @@ export class KbStore {
             this.db.prepare('UPDATE vault_meta SET schema_version = ?').run(SCHEMA_VERSION);
             this.db.exec('PRAGMA user_version = 2');
         }
+        this.adoptExistingVaultId();
         this.db.prepare(`
       INSERT INTO vault_meta (vault_id, entry_count, schema_version)
       VALUES (?, 0, ?)
       ON CONFLICT(vault_id) DO NOTHING
     `).run(this.vaultId, SCHEMA_VERSION);
+    }
+    /**
+     * A vault's data directory is its stable identity in practice: users may
+     * rename the vault (including to a Chinese name) while keeping the same
+     * `kb.sqlite`. When the database contains records under exactly one other
+     * vault id, re-label those rows to the configured name so entries, search
+     * index, session states and distill runs stay visible after the rename.
+     * Ambiguous databases with several old ids are left untouched.
+     */
+    adoptExistingVaultId() {
+        const tables = ['knowledge_entries', 'knowledge_fts', 'vault_meta', 'session_states', 'distill_runs'];
+        const existingTables = tables.filter((table) => {
+            const row = this.db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+            return row !== undefined;
+        });
+        if (!existingTables.includes('vault_meta'))
+            return;
+        const otherIds = new Set();
+        for (const table of existingTables) {
+            const rows = this.db.prepare(`SELECT DISTINCT vault_id AS id FROM ${table}`).all();
+            for (const row of rows) {
+                if (typeof row.id === 'string' && row.id !== '' && row.id !== this.vaultId)
+                    otherIds.add(row.id);
+            }
+        }
+        if (otherIds.size !== 1)
+            return;
+        const previousId = [...otherIds][0];
+        this.transaction(() => {
+            // A previous failed/partial rename could have created an empty meta row
+            // for the new name; keep the old row (which carries timestamps/counts).
+            this.db.prepare('DELETE FROM vault_meta WHERE vault_id = ?').run(this.vaultId);
+            this.db.prepare('UPDATE vault_meta SET vault_id = ? WHERE vault_id = ?').run(this.vaultId, previousId);
+            for (const table of ['knowledge_entries', 'knowledge_fts', 'distill_runs']) {
+                if (!existingTables.includes(table))
+                    continue;
+                this.db.prepare(`UPDATE ${table} SET vault_id = ? WHERE vault_id = ?`).run(this.vaultId, previousId);
+            }
+            if (existingTables.includes('session_states')) {
+                this.db.prepare('UPDATE OR REPLACE session_states SET vault_id = ? WHERE vault_id = ?').run(this.vaultId, previousId);
+            }
+            if (existingTables.includes('knowledge_entries')) {
+                const count = this.db.prepare(`
+          SELECT COUNT(*) AS count FROM knowledge_entries
+          WHERE vault_id = ? AND status IN ('active', 'pending')
+        `).get(this.vaultId);
+                this.db.prepare('UPDATE vault_meta SET entry_count = ? WHERE vault_id = ?')
+                    .run(Number(count?.count ?? 0), this.vaultId);
+            }
+        });
+        this.adoptedVaultIdValue = previousId;
+    }
+    /** Previous vault id adopted from the database when the configured name changed. */
+    get adoptedVaultId() {
+        return this.adoptedVaultIdValue;
     }
     assertOpen() {
         if (this.closed)

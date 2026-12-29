@@ -51,7 +51,7 @@ const COPY: ReadonlyArray<readonly [string, string, string]> = [
   ['vault.empty', 'No vaults are configured. Recall and archive distillation stay idle until you add one.', '尚未配置知识库。添加一个后才会启用自动召回与归档沉淀。'],
   ['vault.unnamed', 'Vault {index}', '知识库 #{index}'],
   ['vault.id', 'Vault name', '知识库名称'],
-  ['vault.id.hint', 'Shown as the knowledge-base name. Starts with a Chinese character, letter or digit; may contain Chinese characters, letters, digits, “.”, “_” or “-”, max 64 characters.', '显示为知识库名称。需以中文、字母或数字开头，可含中文、字母、数字、.、_、-，最多 64 个字符。'],
+  ['vault.id.hint', 'Shown as the knowledge-base name. Starts with a Chinese character, letter or digit; may contain Chinese characters, letters, digits, “.”, “_” or “-”, max 64 characters. Renaming an existing vault keeps its knowledge as long as the data directory stays the same.', '显示为知识库名称。需以中文、字母或数字开头，可含中文、字母、数字、.、_、-，最多 64 个字符。重命名已有知识库时只要数据目录不变，已有知识会自动归到新名称下。'],
   ['vault.path', 'Data directory', '数据目录'],
   ['vault.path.hint', 'Holds kb.sqlite; supports ~ for your home directory.', '存放 kb.sqlite；支持用 ~ 表示用户主目录。'],
   ['vault.match', 'Workspace prefixes', '匹配的工作区前缀'],

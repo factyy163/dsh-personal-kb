@@ -9,7 +9,7 @@
 ## 功能
 
 - **多项目路由**：`vaults` 中配置工作区路径前缀；最长前缀优先，按路径边界匹配（`/work/alpha` 不会误匹配 `/work/alphabet`）。会话首次使用时解析一次并固定在会话级缓存中，同一会话的召回、工具与归档沉淀始终使用同一个库。
-- **中文知识库名称**：`vaults[].id`（设置页显示为“知识库名称”）支持中文、字母、数字、`.`、`_`、`-`，以中文/字母/数字开头、最多 64 个字符；名称会原样用于配置、工作区选择、`<knowledge-recall>`、`kb_*` 工具输出与 SQLite 存储。
+- **中文知识库名称**：`vaults[].id`（设置页显示为“知识库名称”）支持中文、字母、数字、`.`、`_`、`-`，以中文/字母/数字开头、最多 64 个字符；名称会原样用于配置、工作区选择、`<knowledge-recall>`、`kb_*` 工具输出与 SQLite 存储。**重命名已有知识库**时只要数据目录不变，插件打开数据库会自动把旧 `vault_id` 的条目、FTS 索引、会话状态与蒸馏记录归到新名称下，工作区选择也会跟随迁移；若同时更换数据目录，则视为一个全新的库。
 - **工作区级知识库选择**：在 **Settings → 工作区知识库** 为每个工作区直接选择一个库，或在侧边栏工作区右键菜单 → **知识库** 中快速切换；选择立即生效并优先于路径前缀/默认库，支持切回“自动”。
 - **SQLite + FTS5 存储**：每个库一个 `kb.sqlite`，WAL 模式；中文按 CJK bigram 切词，英文按小写词切词，BM25 + 查询覆盖率 + 置信度 + 历史召回次数综合排序。
 - **按需召回注入**：每轮新输入到达时（人类消息或 `schedule`/`goal` 等自动唤醒），在 `agent/pre-step` 中用本轮输入检索；结果写入会话缓存，`systemPrompt.context` 的同步 `text()` 在随后的 `refreshContext()` 中读取并注入一个 `<knowledge-recall>` 参考块。不是全量注入，也不会在检索里 `await`。
@@ -220,16 +220,16 @@ pnpm run check        # typecheck + 全量测试
 测试覆盖：
 
 - 路由与配置：最长前缀、路径边界、Windows 大小写、会话 pin、配置校验（含 `modelMode` 在 schema 中保留、`resolveConfig` 对旧配置推断及 `fixed` 缺路由报错）；
-- 存储：SQLite FTS5 中英文检索、长中文查询尾部主题、标题命中覆盖度、SQL 内标签过滤、召回计数、去重合并/晋升、冲突更新不合并、事务批量写入、重开持久化、状态机记录；
+- 存储：SQLite FTS5 中英文检索、长中文查询尾部主题、标题命中覆盖度、SQL 内标签过滤、召回计数、去重合并/晋升、冲突更新不合并、事务批量写入、重开持久化、状态机记录；改名时自动接管旧 `vault_id` 的数据（含多旧标识保护）；
 - 蒸馏：对话消息过滤、转录截断与标签转义、LLM JSON 解析与校验、推理等级选择及其超时、规则抽取、`follow`/`fixed` 模型来源、旧配置推断、会话无请求记录时回退 DSH 默认模型、自动回退；
 - 模型目录：`normalizeModelCatalog` 过滤畸形分组/模型/失败项并保留推理元数据与默认选择；`loadModelCatalog` 优先 `modelController.catalog()`（不触碰 `llm`）、形状不符或调用失败时回退 `llm.listProviders`/`listModels`/`resolveModelInfo`、部分服务商失败上报到 `failures`、两个服务都缺失时返回不可用；
 - 召回：预算与转义、pre-step 缓存到同步 context 的当轮注入、`schedule` 等自动输入更新、空 turn 清理、缓存清理；
-- 中文/Unicode 知识库名称：配置 schema 与 `resolveConfig()` 校验、路由与工作区映射、SQLite/FTS5 读写、Client 设置页与工作区页面显示/保存；
+- 中文/Unicode 知识库名称：配置 schema 与 `resolveConfig()` 校验、路由与工作区映射、SQLite/FTS5 读写、Client 设置页与工作区页面显示/保存；已有库改名后的数据库接管与工作区选择跟随；
 - 集成：归档补偿、失败恢复、冷会话 pending 文件跨卸载续跑、卸载重启续跑、进行中/排队中重新归档、Host `apply` 的工具/提示/事件注册与真实工具 `execute`；`apply` 在 fixed 模式使用固定模型、follow 模式使用归档会话最后请求的模型，并在会话无请求记录时回退 DSH 默认模型。
 - 设置面板：Client 槽位/本地化字典/RPC 注入、读取配置、字段级校验与可访问性（`aria-describedby`/`aria-invalid`/`aria-busy`）、保存、保存响应丢失后的 Host 规范化回读确认、读取超时与重试、脏草稿重新读取确认、隐私警示、空/错/只读状态；“模型来源”单选与固定模型下拉（按服务商分组、显示模型名称、`deepseek-account` 置顶并本地化）、旧配置 `modelMode` 推断、跟随对话时保留“记住的固定路由”、已保存但不在目录中的模型标注不可用、目录加载失败/重试不阻塞配置保存、目录加载中/空/部分服务商失败提示、随模型来源切换的隐私提示、固定模式缺模型校验与中英文文案键一致；Host RPC 的 owner 校验、读取（含 home/cwd 元信息）、跨字段校验（含 `modelMode`/`fixed` 路由规则）、`configEditor` 写入与规范化配置返回、`models` 端点的正常/不可用/失败与 `installSettingsRpc` 接线；主按钮使用宿主蓝色 info accent、对比度混合与禁用态可读性的 CSS 回归。
 - 工作区知识库：映射文件原子持久化/清除/损坏容错、成员归属（ `sessionIds` 优先、header 回退）、适配器校验、路由覆盖优先于路径/默认库、无 cwd 映射、活动会话重路由与 `invalidateWorkspace`、悬空库回退；Settings 页面加载/保存/清除/空/错/重试、工作区右键菜单子菜单与 toast；`apply` 集成（工具与召回按工作区选择落到对应库）。
 
-最近一次本地全量：**109/109 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。本次“归档沉淀模型来源”更新中，模型来源、模型目录与设置页选择器由自动化测试覆盖：路由与 `apply` 集成使用 fake `llm`/`agentDefaultModel`，模型目录测试使用 fake `modelController`/`llm`，设置页使用 React test renderer 针对实际 `dist/client.js` 验证。本机 DSH `0.4.0-rc.1` Desktop Host 下已重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active；未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。0.2.0 前期在 DSH `0.4.0-rc.1` Desktop Host 下验证了：含旧 `daily` 配置的 profile 可正常加载；重载后实时配置 schema 已无 `daily`、接受中文/Unicode 知识库名称，工具列表只保留 `kb_search`/`kb_add`；本机 profile 中残留的 `daily` 配置段已清理。Client 设置页对中文名称的显示、校验与保存由基于实际 `dist/client.js` 的自动化测试覆盖（未在本机真实窗口做鼠标点击验证）。此前版本验证过插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401）。设置面板的“保存设置”按钮已在本机 DSH Desktop + 护眼暖纸主题浅色下实际核对：禁用态为浅蓝底深色字、启用态为蓝底白字，均清晰可读。真实 provider 的 LLM 抽取、真实归档/取消归档流程未逐一验证。
+最近一次本地全量：**113/113 通过**（Node `24.22.3`，`pnpm run check` 与 `pnpm run build`）。0.2.1 补充了已有知识库改名（含中文名）时的数据接管与工作区选择跟随，并由存储、工作区映射和 `apply` 集成测试覆盖。0.2.0 的“归档沉淀模型来源”更新中，模型来源、模型目录与设置页选择器由自动化测试覆盖：路由与 `apply` 集成使用 fake `llm`/`agentDefaultModel`，模型目录测试使用 fake `modelController`/`llm`，设置页使用 React test renderer 针对实际 `dist/client.js` 验证。本机 DSH `0.4.0-rc.1` Desktop Host 下已重载插件并用 `cordis_inspect` 核对实时 Config schema：`distill.modelMode` 已出现（枚举 `follow`/`fixed`，默认 `follow`），插件仍为 active；未在真实窗口点击设置页，未调用真实 `modelController`/`models` RPC，也未做真实 provider 抽取或真实归档/取消归档验证。0.2.0 前期在 DSH `0.4.0-rc.1` Desktop Host 下验证了：含旧 `daily` 配置的 profile 可正常加载；重载后实时配置 schema 已无 `daily`、接受中文/Unicode 知识库名称，工具列表只保留 `kb_search`/`kb_add`；本机 profile 中残留的 `daily` 配置段已清理。Client 设置页对中文名称的显示、校验与保存由基于实际 `dist/client.js` 的自动化测试覆盖（未在本机真实窗口做鼠标点击验证）。此前版本验证过插件重载后 `plugins.bundle.config` 槽位中 `dsh-personal-kb` 注册为 active、`/personal-kb` RPC 路由已挂载（未认证请求返回 401）。设置面板的“保存设置”按钮已在本机 DSH Desktop + 护眼暖纸主题浅色下实际核对：禁用态为浅蓝底深色字、启用态为蓝底白字，均清晰可读。真实 provider 的 LLM 抽取、真实归档/取消归档流程未逐一验证。
 
 ## 已知限制
 

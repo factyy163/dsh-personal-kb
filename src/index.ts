@@ -68,6 +68,21 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     for (const store of stores.values()) store.close()
     throw error
   }
+  // A renamed vault keeps its data directory; KbStore adopts the previous
+  // vault id from that database, and existing workspace selections follow it.
+  const renamedVaultIds = new Map<string, string>()
+  const ambiguousRenames = new Set<string>()
+  for (const store of stores.values()) {
+    const previousId = store.adoptedVaultId
+    if (previousId === undefined || ambiguousRenames.has(previousId)) continue
+    const existing = renamedVaultIds.get(previousId)
+    if (existing === undefined) {
+      renamedVaultIds.set(previousId, store.vaultId)
+    } else if (existing !== store.vaultId) {
+      renamedVaultIds.delete(previousId)
+      ambiguousRenames.add(previousId)
+    }
+  }
 
   const workspaceRoutesPath = typeof config?.workspaceRoutesPath === 'string' && config.workspaceRoutesPath.trim() !== ''
     ? config.workspaceRoutesPath.trim()
@@ -76,6 +91,7 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     filePath: expandPath(workspaceRoutesPath),
     vaultIds: cfg.vaults.map(vault => vault.id),
     logger,
+    renamedVaultIds,
   })
   // Cold-session archive routing lives beside the workspace routing file, so
   // the default location stays ~/.dsh/kb/pending-archives.json.
@@ -149,4 +165,8 @@ export function apply(ctx: Context, config: PersonalKbConfig): void {
     ? 'no vaults configured'
     : cfg.vaults.map(vault => `${vault.id} -> ${vault.path}`).join(', ')
   logger.info(`personal-kb: loaded (${vaultSummary}; distill=${cfg.distill.mode})`)
+  if (renamedVaultIds.size > 0) {
+    const renames = [...renamedVaultIds].map(([previousId, currentId]) => `${previousId} -> ${currentId}`).join(', ')
+    logger.info(`personal-kb: adopted renamed vault ids (${renames})`)
+  }
 }
